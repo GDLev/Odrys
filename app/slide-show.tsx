@@ -68,18 +68,14 @@ function Timeline() {
 function Classroom() {
   return (
     <g className="art-room" strokeLinejoin="round" strokeLinecap="round">
-      <rect width="320" height="200" fill="#e4e5e3" />
-      <path d="M0 0h320l-39 24H36zM0 200h320l-39-55H36z" fill="#d5d7d6" />
+      <rect x="-40" y="-24" width="400" height="248" fill="#e4e5e3" />
+      <path d="M-40-24h400l-79 48H36zM-40 224h400l-79-79H36z" fill="#d5d7d6" />
       <path d="M36 24h245v121H36z" fill="#f3f3f0" stroke="#cacdcd" />
-      <path d="M0 0l36 24M320 0l-39 24M0 200l36-55m284 55-39-55" stroke="#c3c6c7" />
-      {/* Ceiling mount, vented housing and lens facing the screen. */}
-      <path d="M36 0v30" stroke="#595e67" strokeWidth="4" />
-      <rect x="14" y="27" width="43" height="22" rx="5" fill="#fff" stroke="#4d535e" strokeWidth="1.6" />
-      <path d="M21 35h13m-13 5h13" stroke="#9299a6" strokeWidth="2" />
-      <circle cx="47" cy="38" r="7" fill="#343a45" />
-      <circle cx="47" cy="38" r="4" fill="white" />
-      <path d="M252 119h29v32h-29z" fill="#c6c9cc" stroke="#81868c" />
-      <path d="M249 119h35m-21 0-3-10 5-4" fill="none" stroke="#545861" strokeWidth="2.5" />
+      <path d="M-40-24l76 48M360-24l-79 48M-40 224l76-79m324 79-79-79" stroke="#c3c6c7" />
+      <g className="art-lectern">
+        <path d="M234 115h26v36h-26z" fill="#c6c9cc" stroke="#81868c" />
+        <path d="M231 115h32m-19 0-3-10 5-4" fill="none" stroke="#545861" strokeWidth="2.5" />
+      </g>
       {[0,1].map(row => (
         <g key={row} transform={`translate(${row ? -30 : 0} ${row ? 180 : 154})`}>
           <path d="M0 5h360" stroke="#90969c" strokeWidth="5" />
@@ -104,35 +100,31 @@ function CameraFrame() {
       <path d="M287 32l-9 12h6l-1 8 9-12h-6z" strokeLinejoin="round" strokeWidth="1.6" />
       <rect x="277" y="150" width="16" height="16" rx="3" />
       <path d="M278 162l5-5 4 4 2-2 3 3" strokeWidth="1.5" />
-      <path className="art-focus" d="M72 54V38h16m144 0h16v16m0 77v16h-16m-144 0H72v-16"
+      <path className="art-focus" d="M50 44V28h16m144 0h16v16m0 83v16h-16m-144 0H50v-16"
         stroke="var(--accent)" strokeWidth="2.5" strokeLinecap="round" />
     </g>
   );
 }
 
 const slides = [
-  { drawing: Bars, width: 260, height: 144, tilt: 'rotateY(-17deg) rotateX(10deg) rotate(-3deg)' },
-  { drawing: Report, width: 112, height: 164, tilt: 'rotateY(22deg) rotateX(-9deg) rotate(8deg)' },
-  { drawing: Hierarchy, width: 208, height: 150, tilt: 'rotateY(14deg) rotateX(19deg) rotate(-6deg)' },
-  { drawing: Trend, width: 156, height: 156, tilt: 'rotateY(-23deg) rotateX(-12deg) rotate(6deg)' },
-  { drawing: Timeline, width: 276, height: 120, tilt: 'rotateY(18deg) rotateX(-16deg) rotate(3deg)' },
+  { drawing: Bars, width: 260, height: 144, skew: -2.5 },
+  { drawing: Report, width: 112, height: 164, skew: 1.8 },
+  { drawing: Hierarchy, width: 208, height: 150, skew: 2.4 },
+  { drawing: Trend, width: 156, height: 156, skew: -1.7 },
+  { drawing: Timeline, width: 276, height: 120, skew: 2 },
 ];
 
 export default function SlideShow() {
   return (
     <svg viewBox="0 0 320 200" className="block h-auto w-full" id="heroArt">
       <defs>
-        <linearGradient id="projector-light">
-          <stop stopColor="#b3d5f1" stopOpacity=".78" />
-          <stop offset="1" stopColor="#d2e7fa" stopOpacity="0" />
-        </linearGradient>
         <clipPath id="room-frame"><rect width="320" height="200" rx="14" /></clipPath>
       </defs>
       <rect className="art-ground" width="320" height="200" rx="14" />
-      {slides.map(({ drawing: Drawing, width, height, tilt }, i) => {
+      {slides.map(({ drawing: Drawing, width, height, skew }, i) => {
         const clip = `hero-reveal-${i}`;
         const style = {
-          '--tilt': tilt,
+          '--skew': `${skew}deg`,
           '--page-width': `${width}px`,
           '--offset': i - slides.length,
         } as CSSProperties;
@@ -140,41 +132,37 @@ export default function SlideShow() {
           <g className="art-slide" key={clip} style={style}>
             <g className="art-photo">
               <g clipPath="url(#room-frame)">
-                <Classroom />
-                <g className="art-room">
+                <g className="art-scene">
+                  <Classroom />
                   <g className="art-page">
-                    <path d="M20 6v-80M300 6v-80" stroke="#969da6" strokeWidth="2" />
+                    <g className="art-screen">
+                      <rect x="10" y="6" width="300" height="188" fill="#fbfcfc" />
+                      <path d="M6 6h308M9 194h302" stroke="#525762" strokeWidth="6" strokeLinecap="round" />
+                      <path d="M160 197v8" stroke="#525762" strokeWidth="2" />
+                    </g>
+                    <g transform={`translate(${160-width/2} ${100-height/2})`}>
+                      <defs>
+                        <clipPath id={clip} clipPathUnits="userSpaceOnUse">
+                          <rect className="art-reveal" width={width} height={height} />
+                        </clipPath>
+                      </defs>
+                      <rect className="art-board" width={width} height={height} rx="3" />
+                      <rect className="art-tint" x="1" y="1" width={width-2} height={height-2} rx="2" />
+                      <g className="art-raw"><Drawing /></g>
+                      <g className="art-vec" clipPath={`url(#${clip})`}>
+                        <rect x="1" y="1" width={width-2} height={height-2} rx="2" fill="#fff" />
+                        <Drawing />
+                      </g>
+                      <g className="art-crop" fill="white" stroke="var(--accent)" strokeWidth="2">
+                        <rect width={width} height={height} fill="none" />
+                        {[[0,0],[width,0],[width,height],[0,height]].map(([x,y],corner) =>
+                          <circle key={corner} cx={x} cy={y} r="5" />)}
+                      </g>
+                      <rect className="art-scan" y="-3" width="2" height={height+6} rx="1" />
+                    </g>
                   </g>
                 </g>
               </g>
-              <g className="art-page">
-                <g className="art-screen">
-                  <rect x="10" y="6" width="300" height="188" fill="#fbfcfc" />
-                  <path d="M6 6h308M9 194h302" stroke="#525762" strokeWidth="6" strokeLinecap="round" />
-                  <path d="M160 197v8" stroke="#525762" strokeWidth="2" />
-                </g>
-                <g transform={`translate(${160-width/2} ${100-height/2})`}>
-                  <defs>
-                    <clipPath id={clip} clipPathUnits="userSpaceOnUse">
-                      <rect className="art-reveal" width={width} height={height} />
-                    </clipPath>
-                  </defs>
-                  <rect className="art-board" width={width} height={height} rx="3" />
-                  <rect className="art-tint" x="1" y="1" width={width-2} height={height-2} rx="2" />
-                  <g className="art-raw"><Drawing /></g>
-                  <g className="art-vec" clipPath={`url(#${clip})`}>
-                    <rect x="1" y="1" width={width-2} height={height-2} rx="2" fill="#fff" />
-                    <Drawing />
-                  </g>
-                  <g className="art-crop" fill="white" stroke="var(--accent)" strokeWidth="2">
-                    <rect width={width} height={height} fill="none" />
-                    {[[0,0],[width,0],[width,height],[0,height]].map(([x,y],corner) =>
-                      <circle key={corner} cx={x} cy={y} r="5" />)}
-                  </g>
-                  <rect className="art-scan" y="-3" width="2" height={height+6} rx="1" />
-                </g>
-              </g>
-              <path className="art-room" d="M49 34L241 38v105L49 42z" fill="url(#projector-light)" />
               <rect className="art-print" x="3" y="3" width="314" height="194" rx="12" fill="none" stroke="white" strokeWidth="7" />
             </g>
             <CameraFrame />

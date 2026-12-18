@@ -280,7 +280,7 @@ html[data-view="camera"] .view--camera { display: block; }
 }
 .art-slide { --edge: calc(var(--page-width) * var(--art-progress, 1)); }
 .art-slide ~ .art-slide { opacity: 0; }
-.art-page { transform-origin: 160px 100px; }
+.art-scene, .art-page { transform-origin: 160px 100px; }
 .art-reveal { width: var(--edge); }
 .art-scan { x: calc(var(--edge) - 1px); opacity: var(--art-scan-opacity, 0); }
 .drop__art { transition: transform .24s var(--ease); }
@@ -294,7 +294,7 @@ html[data-view="camera"] .view--camera { display: block; }
 @media (prefers-reduced-motion: no-preference) {
   /* Each shot uses 20% of the reel (8s). Keep all layers on the same clock,
      including the overlap when the next classroom enters from the right. */
-  .art-slide, .art-slide :is(.art-room, .art-screen, .art-page, .art-camera,
+  .art-slide, .art-slide :is(.art-room, .art-screen, .art-scene, .art-page, .art-camera,
     .art-shutter, .art-focus, .art-flash, .art-photo, .art-print, .art-crop) {
     animation-duration: calc(5 * var(--scan-cycle));
     animation-delay: calc(var(--offset) * var(--scan-cycle));
@@ -304,6 +304,7 @@ html[data-view="camera"] .view--camera { display: block; }
   }
   .art-slide { animation-name: change-slide; }
   .art-room, .art-screen { animation-name: clear-room; }
+  .art-scene { animation-name: level-scene; }
   .art-page { animation-name: align-page; }
   .art-camera { animation-name: frame-shot; }
   .art-focus { animation-name: focus-shot; }
@@ -357,9 +358,15 @@ html[data-view="camera"] .view--camera { display: block; }
     0%, 7%, 11.6%, 100% { opacity: 0; }
     7.7%, 11.1% { opacity: 1; }
   }
+  /* The camera views the entire room from the side. Keep the screen fixed
+     on the wall until the surrounding photograph has faded away. */
+  @keyframes level-scene {
+    0%, 8.4%, 22%, 100% { transform: skewY(var(--skew)) scaleX(.98); }
+    11.2%, 21% { transform: skewY(0) scaleX(1); }
+  }
   @keyframes align-page {
-    0%, 8.4%, 22%, 100% { transform: translateY(-9px) perspective(430px) var(--tilt) scale(.57); }
-    11.2%, 21% { transform: translateY(0) perspective(430px) rotateY(0) rotateX(0) rotate(0) scale(1); }
+    0%, 9.5%, 22%, 100% { transform: translate(-22px, -15px) scale(.54); }
+    11.2%, 21% { transform: translate(0, 0) scale(1); }
   }
 
   .bar { view-transition-name: header; }
