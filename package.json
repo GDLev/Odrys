@@ -1,0 +1,28 @@
+{
+  "name": "odrys",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start"
+  },
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "dependencies": {
+    "heic-to": "1.6.7",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "20.19.43",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "postcss": "8.5.35",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.1.2"
+  }
+}
