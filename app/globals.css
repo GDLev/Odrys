@@ -129,6 +129,9 @@ html[data-view="camera"] .view--camera { display: block; }
 .art-raw-s { fill: none; stroke: rgba(40, 60, 110, .55); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .art-scan { fill: var(--accent); }
 
+/* Two scans per full rotation of the captions. */
+.start { --scan-cycle: 6s; }
+
 /* hero entrance */
 [data-enter] { animation: enter .58s var(--ease-enter) both; }
 .hero-uses-window[data-enter] { animation-delay: .04s; }
@@ -139,21 +142,21 @@ html[data-view="camera"] .view--camera { display: block; }
 
 @media (prefers-reduced-motion: no-preference) {
   @container (min-width: 13rem) {
-    .hero-uses-window { height: 1lh; overflow: hidden; }
+    .hero-uses-window { line-height: 26px; height: 1lh; overflow: hidden; }
     .hero-uses {
       display: grid;
       grid-auto-rows: 1lh;
       gap: 0;
-      animation: hero-use 12s var(--ease) infinite;
+      animation: hero-use calc(2 * var(--scan-cycle)) var(--ease) infinite;
     }
     .hero-use-repeat { display: list-item; }
   }
 
   @keyframes hero-use {
-    0%, 31.5% { transform: translateY(0); }
-    33.333%, 64.833% { transform: translateY(-25%); }
-    66.667%, 98.167% { transform: translateY(-50%); }
-    100% { transform: translateY(-75%); }
+    0%, 30% { transform: translateY(0); }
+    33.333%, 63.333% { transform: translateY(-25%); }
+    66.667%, 96.667% { transform: translateY(-50%); }
+    99.9%, 100% { transform: translateY(-75%); }
   }
 }
 
@@ -273,19 +276,31 @@ html[data-view="camera"] .view--camera { display: block; }
   inherits: true;
   initial-value: 0;
 }
+@property --art-clean-opacity {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+.art-vec { opacity: var(--art-clean-opacity, 1); }
 .art-page { transform-origin: 160px 100px; }
 .art-reveal { width: var(--art-scan-x, 290px); }
 .art-scan { x: calc(var(--art-scan-x, 290px) - 1px); opacity: var(--art-scan-opacity, 0); }
 .drop__art { transition: transform .24s var(--ease); }
 .drop.is-over .drop__art { transform: scale(.97); }
 @media (prefers-reduced-motion: no-preference) {
-  .art-page { animation: align-page 6.8s cubic-bezier(.42,0,.32,1) .38s infinite both; }
+  .art-page { animation: align-page var(--scan-cycle) cubic-bezier(.42,0,.32,1) infinite both; }
   @keyframes align-page {
-    0%, 12%, 100% { transform: perspective(580px) rotateY(-17deg) rotateX(10deg) rotate(-3deg) scale(.93); }
-    30%, 83% { transform: perspective(580px) rotateY(0) rotateX(0) rotate(0) scale(1); }
-    0%, 30% { --art-scan-x: 30px; --art-scan-opacity: 0; }
-    33%, 54% { --art-scan-opacity: 1; }
-    57%, 100% { --art-scan-x: 290px; --art-scan-opacity: 0; }
+    0%, 16%, 98%, 100% { transform: perspective(580px) rotateY(-17deg) rotateX(10deg) rotate(-3deg) scale(.93); }
+    34%, 80% { transform: perspective(580px) rotateY(0) rotateX(0) rotate(0) scale(1); }
+
+    /* Fade the white-backed vector layer into the sketch before rewinding
+       the clip. At the seam even the invisible scanner is back at its start. */
+    0%, 16%, 98%, 100% { --art-scan-x: 30px; --art-scan-opacity: 0; --art-clean-opacity: 0; }
+    34% { --art-scan-x: 30px; --art-scan-opacity: 0; --art-clean-opacity: 1; }
+    37%, 61% { --art-scan-opacity: 1; }
+    64% { --art-scan-x: 290px; --art-scan-opacity: 0; }
+    80% { --art-clean-opacity: 1; }
+    96% { --art-scan-x: 290px; --art-clean-opacity: 0; }
   }
 
   .bar { view-transition-name: header; }
