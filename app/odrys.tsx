@@ -72,11 +72,14 @@ function Start() {
             <span className="block">Straighten photos.</span>{' '}
             <span className="block text-muted">Clean them up.</span>
           </h1>
-          <ul className="hero-uses mt-3 mb-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-[17px] font-medium text-[color:var(--accent)]" aria-label="Example uses" role="list" data-enter>
-            <li>For notes</li>
-            <li>For slides</li>
-            <li>For whiteboard photos</li>
-          </ul>
+          <div className="hero-uses-window mt-3 text-[17px] font-medium text-[color:var(--accent)]" data-enter>
+            <ul className="hero-uses m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0" aria-label="Example uses" role="list">
+              <li>For notes</li>
+              <li>For slides</li>
+              <li>For whiteboard photos</li>
+              <li className="hero-use-repeat hidden" aria-hidden="true">For notes</li>
+            </ul>
+          </div>
           <p className="lead mt-5 max-w-[46ch] text-[18px] leading-[1.55]" data-enter>Correct perspective, even out lighting and reduce color casts. Copy the cleaned image, export it or select the text it contains.</p>
           <ul className="facts mt-7 mb-0 grid list-none gap-2.5 p-0" data-enter>
             <li className="flex items-center gap-3"><svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7V5h16v2M9 19h6M12 5v14" /></svg>Polish and English text recognition</li>

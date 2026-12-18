@@ -131,26 +131,29 @@ html[data-view="camera"] .view--camera { display: block; }
 
 /* hero entrance */
 [data-enter] { animation: enter .58s var(--ease-enter) both; }
-.hero-uses[data-enter] { animation-delay: .04s; }
+.hero-uses-window[data-enter] { animation-delay: .04s; }
 .start__copy .lead[data-enter] { animation-delay: .07s; }
 .start__copy .facts[data-enter] { animation-delay: .14s; }
 .drop[data-enter] { animation-delay: .16s; }
 @keyframes enter { from { opacity: 0; transform: translateY(14px); } }
 
 @media (prefers-reduced-motion: no-preference) {
-  .hero-uses { display: grid; }
-  .hero-uses li {
-    grid-area: 1 / 1;
-    animation: hero-use 12s var(--ease) infinite both;
+  @container (min-width: 13rem) {
+    .hero-uses-window { height: 1lh; overflow: hidden; }
+    .hero-uses {
+      display: grid;
+      grid-auto-rows: 1lh;
+      gap: 0;
+      animation: hero-use 12s var(--ease) infinite;
+    }
+    .hero-use-repeat { display: list-item; }
   }
-  .hero-uses li:nth-child(2) { animation-delay: 4s; }
-  .hero-uses li:nth-child(3) { animation-delay: 8s; }
-  .hero-uses:hover li { animation-play-state: paused; }
 
   @keyframes hero-use {
-    0% { opacity: 0; transform: translateY(.25em); }
-    3%, 30% { opacity: 1; transform: none; }
-    33.333%, 100% { opacity: 0; transform: translateY(-.25em); }
+    0%, 31.5% { transform: translateY(0); }
+    33.333%, 64.833% { transform: translateY(-25%); }
+    66.667%, 98.167% { transform: translateY(-50%); }
+    100% { transform: translateY(-75%); }
   }
 }
 
@@ -268,7 +271,7 @@ html[data-view="camera"] .view--camera { display: block; }
   .art-page, .art-raw, .art-vec, .art-scan {
     animation: align-page 6.8s cubic-bezier(.42,0,.32,1) .38s infinite both;
   }
-  .art-raw { animation-name: raw-page; }
+  .art-raw { animation-name: raw-page; opacity: 1; }
   .art-vec { animation-name: clean-page; }
   .art-scan { animation-name: reveal-page; }
   @keyframes align-page {
@@ -276,15 +279,12 @@ html[data-view="camera"] .view--camera { display: block; }
     30%, 83% { transform: perspective(580px) rotateY(0) rotateX(0) rotate(0) scale(1); }
   }
   @keyframes raw-page {
-    0%, 30%, 100% { clip-path: inset(0 0 0 30px); opacity: 1; }
-    57%, 82% { clip-path: inset(0 0 0 290px); opacity: 0; }
-    56% { opacity: 1; }
-    83% { clip-path: inset(0 0 0 30px); opacity: 0; }
+    0%, 30% { clip-path: inset(0 0 0 30px); }
+    57%, 100% { clip-path: inset(0 0 0 290px); }
   }
   @keyframes clean-page {
-    0%, 30% { clip-path: inset(0 290px 0 0); opacity: 1; }
-    57%, 83% { clip-path: inset(0 30px 0 0); opacity: 1; }
-    100% { clip-path: inset(0 30px 0 0); opacity: 0; }
+    0%, 30% { clip-path: inset(0 290px 0 0); }
+    57%, 100% { clip-path: inset(0 30px 0 0); }
   }
   @keyframes reveal-page {
     0%, 30% { transform: translateX(0); opacity: 0; }
