@@ -1,9 +1,9 @@
 // English is the source language in the UI. Bind only the initial UI,
 // so recognized text from the user's photo never goes through translation.
-export const PAGE_TITLE = 'Odrys — Straighten and clean up photos';
+export const PAGE_TITLE = 'Odrys - Straighten and clean up photos';
 
 const polish = new Map(Object.entries({
-  [PAGE_TITLE]: 'Odrys — Prostowanie i czyszczenie zdjęć',
+  [PAGE_TITLE]: 'Odrys - Prostowanie i czyszczenie zdjęć',
   'Skip to content': 'Przejdź do treści',
   'Odrys, home': 'Odrys, strona główna',
   'New photo': 'Nowe zdjęcie',
@@ -62,15 +62,15 @@ const polish = new Map(Object.entries({
   'Download vector SVG': 'Pobierz wektorowy SVG',
   'Copy SVG code': 'Kopiuj kod SVG',
   'Copied': 'Skopiowano',
-  'Could not copy to the clipboard.': 'Nie udało się skopiować do schowka.',
-  'Please choose an image file.': 'Wybierz plik graficzny.',
+  'Could not copy to the clipboard': 'Nie udało się skopiować do schowka',
+  'Please choose an image file': 'Wybierz plik graficzny',
   'Opening HEIC photo…': 'Otwieranie zdjęcia HEIC…',
   'Could not open this photo. Try a JPG or PNG file.': 'Nie udało się otworzyć zdjęcia. Spróbuj użyć JPG lub PNG.',
   'Camera access denied. Choose a photo instead.': 'Brak dostępu do aparatu. Wybierz zdjęcie z pliku.',
   'Camera unavailable. Choose a photo instead.': 'Aparat jest niedostępny. Wybierz zdjęcie z pliku.',
   'Text recognition unavailable. You can still copy or download the image.': 'Rozpoznawanie tekstu jest niedostępne. Nadal możesz skopiować lub pobrać obraz.',
   'Could not process the photo. Check the corners and try again.': 'Nie udało się przetworzyć zdjęcia. Sprawdź narożniki i spróbuj ponownie.',
-  'Image copied.': 'Obraz skopiowany.',
+  'Image copied': 'Obraz skopiowany',
   'Could not copy the image. Try Download PNG.': 'Nie udało się skopiować obrazu. Użyj „Pobierz PNG”.',
   'PNG downloaded': 'Pobrano PNG',
   'SVG downloaded': 'Pobrano SVG',

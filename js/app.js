@@ -36,7 +36,7 @@ export function mountOdrys(container) {
     catch {
       const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
       document.body.appendChild(ta); ta.select();
-      try { document.execCommand('copy'); toast(msg); } catch { toast('Could not copy to the clipboard.', true); }
+      try { document.execCommand('copy'); toast(msg); } catch { toast('Could not copy to the clipboard', true); }
       ta.remove();
     }
   }
@@ -111,7 +111,7 @@ export function mountOdrys(container) {
   /* ------------------------------------------------------------ input */
   async function loadBlob(blob) {
     const heic = /heic|heif/i.test(blob?.type) || /\.hei[cf]$/i.test(blob?.name);
-    if (!blob || (!heic && !/^image\//.test(blob.type || 'image/'))) { toast('Please choose an image file.', true); return; }
+    if (!blob || (!heic && !/^image\//.test(blob.type || 'image/'))) { toast('Please choose an image file', true); return; }
     let bmp;
     try { bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' }); }
     catch {
@@ -456,7 +456,7 @@ export function mountOdrys(container) {
         cleanCanvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('PNG')), 'image/png');
       });
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
-      toast('Image copied.');
+      toast('Image copied');
     } catch {
       toast('Could not copy the image. Try Download PNG.', true);
     }

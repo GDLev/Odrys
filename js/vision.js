@@ -1,4 +1,4 @@
-// Odrys — image analysis: board detection, perspective warp, background flattening,
+// Odrys - image analysis: board detection, perspective warp, background flattening,
 // ink extraction, shape classification and chart reconstruction. Pure JS, no deps.
 
 const lum = (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b;
