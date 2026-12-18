@@ -262,34 +262,30 @@ html[data-view="camera"] .view--camera { display: block; }
 .menu button { display: block; width: 100%; text-align: left; min-height: 44px; padding: 0 12px; border: 0; background: none; border-radius: var(--r-sm); font: 400 15px var(--font-text); }
 @media (hover: hover) and (pointer: fine) { .menu button:hover { background: var(--surface); } }
 
-/* The scan edge and both versions of the slide share one timeline. */
+/* The scan line and the clip edge use the same SVG coordinate. */
+@property --art-scan-x {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 290px;
+}
+@property --art-scan-opacity {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
 .art-page { transform-origin: 160px 100px; }
-.art-raw, .art-scan { opacity: 0; }
+.art-reveal { width: var(--art-scan-x, 290px); }
+.art-scan { x: calc(var(--art-scan-x, 290px) - 1px); opacity: var(--art-scan-opacity, 0); }
 .drop__art { transition: transform .24s var(--ease); }
 .drop.is-over .drop__art { transform: scale(.97); }
 @media (prefers-reduced-motion: no-preference) {
-  .art-page, .art-raw, .art-vec, .art-scan {
-    animation: align-page 6.8s cubic-bezier(.42,0,.32,1) .38s infinite both;
-  }
-  .art-raw { animation-name: raw-page; opacity: 1; }
-  .art-vec { animation-name: clean-page; }
-  .art-scan { animation-name: reveal-page; }
+  .art-page { animation: align-page 6.8s cubic-bezier(.42,0,.32,1) .38s infinite both; }
   @keyframes align-page {
     0%, 12%, 100% { transform: perspective(580px) rotateY(-17deg) rotateX(10deg) rotate(-3deg) scale(.93); }
     30%, 83% { transform: perspective(580px) rotateY(0) rotateX(0) rotate(0) scale(1); }
-  }
-  @keyframes raw-page {
-    0%, 30% { clip-path: inset(0 0 0 30px); }
-    57%, 100% { clip-path: inset(0 0 0 290px); }
-  }
-  @keyframes clean-page {
-    0%, 30% { clip-path: inset(0 290px 0 0); }
-    57%, 100% { clip-path: inset(0 30px 0 0); }
-  }
-  @keyframes reveal-page {
-    0%, 30% { transform: translateX(0); opacity: 0; }
-    33%, 54% { opacity: 1; }
-    57%, 100% { transform: translateX(260px); opacity: 0; }
+    0%, 30% { --art-scan-x: 30px; --art-scan-opacity: 0; }
+    33%, 54% { --art-scan-opacity: 1; }
+    57%, 100% { --art-scan-x: 290px; --art-scan-opacity: 0; }
   }
 
   .bar { view-transition-name: header; }
