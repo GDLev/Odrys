@@ -122,11 +122,14 @@ html[data-view="camera"] .view--camera { display: block; }
 .art-ground { fill: var(--surface); }
 .art-board { fill: #fff; stroke: rgba(20, 20, 20, .16); stroke-width: 1; }
 .art-ink { fill: var(--ink); }
-.art-soft { fill: rgba(20, 20, 20, .28); }
-.art-line { fill: none; stroke: var(--ink); stroke-width: 2; }
-.art-line-s { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; }
+.art-copy { stroke: rgba(20, 20, 20, .28); stroke-width: 5; stroke-linecap: round; }
+.art-line { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .art-accent { fill: var(--accent); }
-.art-raw-s { fill: none; stroke: rgba(40, 60, 110, .55); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.art-raw { transform: skewX(-1deg) translateX(1px); }
+.art-raw :is(path, rect, circle) {
+  fill: none; stroke: #8995b0; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.art-raw .art-copy { stroke-width: 2.4; }
 .art-scan { fill: var(--accent); }
 
 /* Two scans per full rotation of the captions. */
@@ -265,42 +268,43 @@ html[data-view="camera"] .view--camera { display: block; }
 .menu button { display: block; width: 100%; text-align: left; min-height: 44px; padding: 0 12px; border: 0; background: none; border-radius: var(--r-sm); font: 400 15px var(--font-text); }
 @media (hover: hover) and (pointer: fine) { .menu button:hover { background: var(--surface); } }
 
-/* The scan line and the clip edge use the same SVG coordinate. */
-@property --art-scan-x {
-  syntax: "<length>";
+/* One normalized scan position drives the clip and line for every paper size. */
+@property --art-progress {
+  syntax: "<number>";
   inherits: true;
-  initial-value: 290px;
+  initial-value: 1;
 }
 @property --art-scan-opacity {
   syntax: "<number>";
   inherits: true;
   initial-value: 0;
 }
-@property --art-clean-opacity {
-  syntax: "<number>";
-  inherits: true;
-  initial-value: 1;
-}
-.art-vec { opacity: var(--art-clean-opacity, 1); }
+.art-slide { --edge: calc(var(--page-width) * var(--art-progress, 1)); }
+.art-slide ~ .art-slide { opacity: 0; }
 .art-page { transform-origin: 160px 100px; }
-.art-reveal { width: var(--art-scan-x, 290px); }
-.art-scan { x: calc(var(--art-scan-x, 290px) - 1px); opacity: var(--art-scan-opacity, 0); }
+.art-reveal { width: var(--edge); }
+.art-scan { x: calc(var(--edge) - 1px); opacity: var(--art-scan-opacity, 0); }
 .drop__art { transition: transform .24s var(--ease); }
 .drop.is-over .drop__art { transform: scale(.97); }
 @media (prefers-reduced-motion: no-preference) {
+  /* Each page owns one fifth of the loop. The next page enters as the
+     previous one leaves, including the handoff from page five to one. */
+  .art-slide {
+    animation: change-slide calc(5 * var(--scan-cycle)) cubic-bezier(.42,0,.32,1) infinite both;
+    animation-delay: calc(var(--offset) * var(--scan-cycle));
+  }
+  @keyframes change-slide {
+    0%, 16.6%, 99.6%, 100% { transform: translateX(0); opacity: 1; }
+    19.6% { transform: translateX(-320px); opacity: 0; }
+    21%, 96.6% { transform: translateX(320px); opacity: 0; }
+    0%, 6.8%, 21%, 100% { --art-progress: 0; --art-scan-opacity: 0; }
+    7.4%, 12.2% { --art-scan-opacity: 1; }
+    12.8%, 20% { --art-progress: 1; --art-scan-opacity: 0; }
+  }
   .art-page { animation: align-page var(--scan-cycle) cubic-bezier(.42,0,.32,1) infinite both; }
   @keyframes align-page {
-    0%, 16%, 98%, 100% { transform: perspective(580px) rotateY(-17deg) rotateX(10deg) rotate(-3deg) scale(.93); }
-    34%, 80% { transform: perspective(580px) rotateY(0) rotateX(0) rotate(0) scale(1); }
-
-    /* Fade the white-backed vector layer into the sketch before rewinding
-       the clip. At the seam even the invisible scanner is back at its start. */
-    0%, 16%, 98%, 100% { --art-scan-x: 30px; --art-scan-opacity: 0; --art-clean-opacity: 0; }
-    34% { --art-scan-x: 30px; --art-scan-opacity: 0; --art-clean-opacity: 1; }
-    37%, 61% { --art-scan-opacity: 1; }
-    64% { --art-scan-x: 290px; --art-scan-opacity: 0; }
-    80% { --art-clean-opacity: 1; }
-    96% { --art-scan-x: 290px; --art-clean-opacity: 0; }
+    0%, 16%, 98%, 100% { transform: perspective(580px) var(--tilt) scale(.93); }
+    34%, 83% { transform: perspective(580px) rotateY(0) rotateX(0) rotate(0) scale(1); }
   }
 
   .bar { view-transition-name: header; }

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import SlideShow from './slide-show';
 import { mountOdrys } from '../js/app.js';
 
 const sectionTitle = 'text-[length:clamp(24px,1.4vw+18px,32px)] leading-[1.1]';
@@ -90,34 +91,7 @@ function Start() {
 
         <div className="drop relative flex flex-col items-center gap-4 rounded-[20px] border border-solid border-divider bg-paper p-4 text-center lg:col-start-7 lg:col-span-6 lg:gap-5 lg:p-6" id="drop" data-enter>
           <div className="drop__art w-full" aria-hidden="true">
-            <svg viewBox="0 0 320 200" className="block h-auto w-full" id="heroArt">
-              <rect className="art-ground" width="320" height="200" rx="14" />
-              <g className="art-page">
-                <defs>
-                  <clipPath id="hero-clean-reveal" clipPathUnits="userSpaceOnUse">
-                    <rect className="art-reveal" width="290" height="200" />
-                  </clipPath>
-                </defs>
-                <rect className="art-board" x="30" y="28" width="260" height="144" rx="3" />
-                <g className="art-raw">
-                  <path className="art-raw-s" d="M48 51l95-1M48 71l73 1M48 85l83-1M48 119l44-1-1 26-43 1zM96 131h26M126 118l44 1-1 25-43-1zM188 46l1 104 83-1M205 148l-1-43M227 148l1-63M249 148l-1-83" />
-                </g>
-                <g className="art-vec" clipPath="url(#hero-clean-reveal)">
-                  <rect x="31" y="29" width="258" height="142" rx="2" fill="#fff" />
-                  <rect x="48" y="46" width="96" height="10" rx="3" className="art-ink" />
-                  <rect x="48" y="68" width="74" height="6" rx="3" className="art-soft" />
-                  <rect x="48" y="82" width="84" height="6" rx="3" className="art-soft" />
-                  <rect x="48" y="118" width="44" height="26" rx="4" className="art-line" />
-                  <path d="M96 131h26" className="art-line-s" />
-                  <rect x="126" y="118" width="44" height="26" rx="4" className="art-line" />
-                  <path d="M188 46v104h84" className="art-line-s" />
-                  <rect x="198" y="104" width="14" height="46" className="art-accent" />
-                  <rect x="220" y="84" width="14" height="66" className="art-accent" />
-                  <rect x="242" y="64" width="14" height="86" className="art-accent" />
-                </g>
-                <rect className="art-scan" x="289" y="25" width="2" height="150" rx="1" />
-              </g>
-            </svg>
+            <SlideShow />
           </div>
           <p className="drop__hint hidden text-[15px] text-muted [@media(pointer:fine)]:block">Drop a photo here or paste with <kbd>Ctrl</kbd>&nbsp;+&nbsp;<kbd>V</kbd></p>
           <div className="flex w-full flex-col gap-3 min-[560px]:flex-row min-[560px]:justify-center">
