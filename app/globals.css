@@ -132,8 +132,7 @@ html[data-view="camera"] .view--camera { display: block; }
 .art-raw .art-copy { stroke-width: 2.4; }
 .art-scan { fill: var(--accent); }
 
-/* Two scans per full rotation of the captions. */
-.start { --scan-cycle: 6s; }
+.start { --scan-cycle: 8s; }
 
 /* hero entrance */
 [data-enter] { animation: enter .58s var(--ease-enter) both; }
@@ -150,7 +149,7 @@ html[data-view="camera"] .view--camera { display: block; }
       display: grid;
       grid-auto-rows: 1lh;
       gap: 0;
-      animation: hero-use calc(2 * var(--scan-cycle)) var(--ease) infinite;
+      animation: hero-use 12s var(--ease) infinite;
     }
     .hero-use-repeat { display: list-item; }
   }
@@ -286,25 +285,81 @@ html[data-view="camera"] .view--camera { display: block; }
 .art-scan { x: calc(var(--edge) - 1px); opacity: var(--art-scan-opacity, 0); }
 .drop__art { transition: transform .24s var(--ease); }
 .drop.is-over .drop__art { transform: scale(.97); }
+.art-tint { fill: white; }
+.art-room, .art-screen, .art-camera, .art-flash, .art-print, .art-crop { opacity: 0; }
+.art-photo, .art-focus { transform-origin: 160px 100px; }
+.art-shutter { transform-origin: 285px 100px; }
+#heroArt { border-radius: 4.375% / 7%; overflow: hidden; }
+
 @media (prefers-reduced-motion: no-preference) {
-  /* Each page owns one fifth of the loop. The next page enters as the
-     previous one leaves, including the handoff from page five to one. */
-  .art-slide {
-    animation: change-slide calc(5 * var(--scan-cycle)) cubic-bezier(.42,0,.32,1) infinite both;
+  /* Each shot uses 20% of the reel (8s). Keep all layers on the same clock,
+     including the overlap when the next classroom enters from the right. */
+  .art-slide, .art-slide :is(.art-room, .art-screen, .art-page, .art-camera,
+    .art-shutter, .art-focus, .art-flash, .art-photo, .art-print, .art-crop) {
+    animation-duration: calc(5 * var(--scan-cycle));
     animation-delay: calc(var(--offset) * var(--scan-cycle));
+    animation-timing-function: cubic-bezier(.42,0,.32,1);
+    animation-iteration-count: infinite;
+    animation-fill-mode: both;
   }
+  .art-slide { animation-name: change-slide; }
+  .art-room, .art-screen { animation-name: clear-room; }
+  .art-page { animation-name: align-page; }
+  .art-camera { animation-name: frame-shot; }
+  .art-focus { animation-name: focus-shot; }
+  .art-shutter { animation-name: press-shutter; }
+  .art-flash { animation-name: take-photo; }
+  .art-photo { animation-name: isolate-photo; }
+  .art-print { animation-name: print-border; }
+  .art-crop { animation-name: mark-corners; }
+  .art-tint { fill: #dfedf6; }
+
   @keyframes change-slide {
-    0%, 16.6%, 99.6%, 100% { transform: translateX(0); opacity: 1; }
-    19.6% { transform: translateX(-320px); opacity: 0; }
-    21%, 96.6% { transform: translateX(320px); opacity: 0; }
-    0%, 6.8%, 21%, 100% { --art-progress: 0; --art-scan-opacity: 0; }
-    7.4%, 12.2% { --art-scan-opacity: 1; }
-    12.8%, 20% { --art-progress: 1; --art-scan-opacity: 0; }
+    0%, 17.8%, 99.8%, 100% { transform: translateX(0); opacity: 1; }
+    19.8% { transform: translateX(-320px); opacity: 0; }
+    21%, 97.8% { transform: translateX(320px); opacity: 0; }
+    0%, 11.6%, 21%, 100% { --art-progress: 0; --art-scan-opacity: 0; }
+    12.1%, 15% { --art-scan-opacity: 1; }
+    15.5%, 20% { --art-progress: 1; --art-scan-opacity: 0; }
   }
-  .art-page { animation: align-page var(--scan-cycle) cubic-bezier(.42,0,.32,1) infinite both; }
+  @keyframes frame-shot {
+    0%, 2%, 100% { opacity: 0; transform: translateY(36px); }
+    3.6%, 5.3% { opacity: 1; transform: translateY(0); }
+    5.65%, 21% { opacity: 0; transform: translateY(0); }
+  }
+  @keyframes focus-shot {
+    0%, 3.4%, 100% { transform: scale(1.18); opacity: 0; }
+    4.4%, 6% { transform: scale(1); opacity: 1; }
+  }
+  @keyframes press-shutter {
+    0%, 4.7%, 5.6%, 100% { transform: scale(1); fill: white; }
+    5.15% { transform: scale(.71); fill: var(--accent); }
+  }
+  @keyframes take-photo {
+    0%, 5.15%, 6%, 100% { opacity: 0; }
+    5.4% { opacity: .9; }
+  }
+  /* The captured frame contains the original projection. Only the room
+     and screen fade out as the four corners move into their final positions. */
+  @keyframes isolate-photo {
+    0%, 5.4%, 11.2%, 100% { transform: rotate(0) scale(1); }
+    6.7%, 8.4% { transform: rotate(-2deg) scale(.86); }
+  }
+  @keyframes print-border {
+    0%, 5.3%, 9.5%, 100% { opacity: 0; }
+    5.7%, 8.4% { opacity: 1; }
+  }
+  @keyframes clear-room {
+    0%, 8.4%, 22%, 100% { opacity: 1; }
+    9.5%, 21% { opacity: 0; }
+  }
+  @keyframes mark-corners {
+    0%, 7%, 11.6%, 100% { opacity: 0; }
+    7.7%, 11.1% { opacity: 1; }
+  }
   @keyframes align-page {
-    0%, 16%, 98%, 100% { transform: perspective(580px) var(--tilt) scale(.93); }
-    34%, 83% { transform: perspective(580px) rotateY(0) rotateX(0) rotate(0) scale(1); }
+    0%, 8.4%, 22%, 100% { transform: translateY(-9px) perspective(430px) var(--tilt) scale(.57); }
+    11.2%, 21% { transform: translateY(0) perspective(430px) rotateY(0) rotateX(0) rotate(0) scale(1); }
   }
 
   .bar { view-transition-name: header; }
