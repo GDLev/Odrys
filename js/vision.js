@@ -29,117 +29,634 @@ function otsu(hist) {
 /* Board detection                                                     */
 /* ------------------------------------------------------------------ */
 
+function medianVal(arr) {
+  if (!arr.length) return 0;
+  const s = arr.slice().sort((a, b) => a - b);
+  return s[s.length >> 1];
+}
+
+function quadAnglesOk(q) {
+  for (let i = 0; i < 4; i++) {
+    const prev = q[(i + 3) % 4], cur = q[i], next = q[(i + 1) % 4];
+    const ax = prev[0] - cur[0], ay = prev[1] - cur[1];
+    const bx = next[0] - cur[0], by = next[1] - cur[1];
+    const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+    if (la < 6 || lb < 6) return false;
+    const cross = (cur[0] - prev[0]) * (next[1] - cur[1]) - (cur[1] - prev[1]) * (next[0] - cur[0]);
+    if (cross <= 0) return false; // must be convex clockwise
+    const cos = clamp((ax * bx + ay * by) / (la * lb), -1, 1);
+    const deg = Math.acos(cos) * 180 / Math.PI;
+    if (deg < 52 || deg > 128) return false;
+  }
+  const L = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const top = L(q[0], q[1]), bot = L(q[3], q[2]), lef = L(q[0], q[3]), rig = L(q[1], q[2]);
+  const rH = Math.max(top, bot) / Math.max(1, Math.min(top, bot));
+  const rV = Math.max(lef, rig) / Math.max(1, Math.min(lef, rig));
+  if (rH > 1.65 || rV > 1.65) return false;
+  const ar = ((top + bot) / 2) / Math.max(1, (lef + rig) / 2);
+  return ar >= 0.4 && ar <= 3.0;
+}
+
+// Fit a 1D line v = a + b*u via RANSAC + median refinement; returns { a, b, inliers } or null
+function fitLine1D(pts, tol = 2.0, maxSlope = 0.42) {
+  const n = pts.length;
+  if (n < 8) return null;
+  const uMin = pts[0][0], uMax = pts[n - 1][0], span = uMax - uMin;
+  if (span < 8) return null;
+  let bestInliers = [];
+  const step = Math.max(1, Math.floor(n / 28));
+  for (let i = 0; i < n; i += step) {
+    const [u1, v1] = pts[i];
+    for (let j = i + 1; j < n; j += step) {
+      const [u2, v2] = pts[j];
+      if (u2 - u1 < span * 0.18) continue;
+      const b = (v2 - v1) / (u2 - u1);
+      if (Math.abs(b) > maxSlope) continue;
+      const a = v1 - b * u1;
+      const group = [];
+      for (let k = 0; k < n; k++) {
+        if (Math.abs(pts[k][1] - (a + b * pts[k][0])) <= tol) group.push(pts[k]);
+      }
+      if (group.length > bestInliers.length) bestInliers = group;
+    }
+  }
+  if (bestInliers.length < Math.max(6, n * 0.45)) return null;
+  const slopes = [];
+  const gStep = Math.max(1, Math.floor(bestInliers.length / 24));
+  for (let i = 0; i < bestInliers.length; i += gStep) {
+    for (let j = i + 1; j < bestInliers.length; j += gStep) {
+      const du = bestInliers[j][0] - bestInliers[i][0];
+      if (du > span * 0.15) slopes.push((bestInliers[j][1] - bestInliers[i][1]) / du);
+    }
+  }
+  if (!slopes.length) return null;
+  const b = clamp(medianVal(slopes), -maxSlope, maxSlope);
+  const a = medianVal(bestInliers.map(([u, v]) => v - b * u));
+  return { a, b, inliers: bestInliers.length / n };
+}
+
+function fitMaskQuad(out, w, h) {
+  let minX = w, maxX = -1, minY = h, maxY = -1, area = 0;
+  let tl, tr, br, bl;
+  let sTL = 1e9, sBR = -1e9, sTR = -1e9, sBL = 1e9;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (out[y * w + x]) continue;
+    area++;
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (x + y < sTL) { sTL = x + y; tl = [x, y]; }
+    if (x + y > sBR) { sBR = x + y; br = [x + 1, y + 1]; }
+    if (x - y > sTR) { sTR = x - y; tr = [x + 1, y]; }
+    if (x - y < sBL) { sBL = x - y; bl = [x, y + 1]; }
+  }
+  if (area < 36 || maxX - minX < 10 || maxY - minY < 10) return null;
+  const extQuad = [tl, tr, br, bl];
+
+  // Extract top/bottom profiles over x and left/right profiles over y
+  const topPts = [], botPts = [], lefPts = [], rigPts = [];
+  const mx = Math.max(2, Math.floor((maxX - minX) * 0.08));
+  const my = Math.max(2, Math.floor((maxY - minY) * 0.08));
+  for (let x = minX + mx; x <= maxX - mx; x++) {
+    let yt = -1, yb = -1;
+    for (let y = minY; y <= maxY; y++) if (!out[y * w + x]) { yt = y; break; }
+    for (let y = maxY; y >= minY; y--) if (!out[y * w + x]) { yb = y + 1; break; }
+    if (yt >= 0) topPts.push([x + 0.5, yt]);
+    if (yb >= 0) botPts.push([x + 0.5, yb]);
+  }
+  for (let y = minY + my; y <= maxY - my; y++) {
+    let xl = -1, xr = -1;
+    for (let x = minX; x <= maxX; x++) if (!out[y * w + x]) { xl = x; break; }
+    for (let x = maxX; x >= minX; x--) if (!out[y * w + x]) { xr = x + 1; break; }
+    if (xl >= 0) lefPts.push([y + 0.5, xl]);
+    if (xr >= 0) rigPts.push([y + 0.5, xr]);
+  }
+
+  const fT = fitLine1D(topPts), fB = fitLine1D(botPts), fL = fitLine1D(lefPts), fR = fitLine1D(rigPts);
+  const evalQuad = (quad) => {
+    const pa = polyArea(quad);
+    if (!pa || !quadAnglesOk(quad)) return null;
+    let inside = 0;
+    for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
+      if (!out[y * w + x] && inQuad(quad, x + 0.5, y + 0.5)) inside++;
+    }
+    const spill = (area - inside) / Math.max(1, area);
+    const fill = inside / pa;
+    return { quad, fill, spill, quadness: Math.min(fill, (2 * inside - area) / pa) };
+  };
+
+  let best = evalQuad(extQuad);
+  if (fT && fB && fL && fR) {
+    // Intersect y = aH + bH*x with x = aV + bV*y => x = (aV + bV*aH) / (1 - bV*bH)
+    const inter = (H, V) => {
+      const den = 1 - V.b * H.b;
+      if (Math.abs(den) < 1e-4) return null;
+      const x = (V.a + V.b * H.a) / den;
+      const y = H.a + H.b * x;
+      return [clamp(x, 0, w), clamp(y, 0, h)];
+    };
+    const rQuad = [inter(fT, fL), inter(fT, fR), inter(fB, fR), inter(fB, fL)];
+    if (rQuad.every(Boolean)) {
+      const ev = evalQuad(rQuad);
+      const minInl = Math.min(fT.inliers, fB.inliers, fL.inliers, fR.inliers);
+      if (ev && ev.spill < 0.08 && ev.fill > 0.78) {
+        // RANSAC quad recovers true corners when a head or logo occludes one corner
+        const rScore = ev.fill + (minInl > 0.6 ? 0.05 : 0) - ev.spill * 0.8;
+        const eScore = best ? best.fill - best.spill * 0.8 : -1;
+        if (rScore >= eScore - 0.04) {
+          // Boost effective quadness slightly when all 4 edges have strong straight support
+          ev.quadness = Math.max(ev.quadness, Math.min(0.98, ev.fill * 0.65 + minInl * 0.35 - ev.spill));
+          best = ev;
+        }
+      }
+    }
+  }
+  return best;
+}
+
 export function detectQuad(source) {
   const W0 = source.width, H0 = source.height;
-  const s = 220 / Math.max(W0, H0);
+  const s = 200 / Math.max(W0, H0);
   const w = Math.max(16, Math.round(W0 * s)), h = Math.max(16, Math.round(H0 * s));
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const ctx = c.getContext('2d', { willReadFrequently: true });
-  ctx.filter = 'blur(1.5px)';
+  ctx.filter = 'blur(1.2px)';
   ctx.drawImage(source, 0, 0, w, h);
   const d = ctx.getImageData(0, 0, w, h).data;
   const full = [[0, 0], [W0, 0], [W0, H0], [0, H0]];
 
-  // median colour of the central area
-  const rs = [], gs = [], bs = [];
-  for (let y = Math.floor(h * 0.3); y < h * 0.7; y++)
-    for (let x = Math.floor(w * 0.3); x < w * 0.7; x++) {
-      const i = (y * w + x) * 4; rs.push(d[i]); gs.push(d[i + 1]); bs.push(d[i + 2]);
-    }
-  const med = (a) => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
-  const cc = [med(rs), med(gs), med(bs)];
+  const N = w * h;
+  const Lmap = new Float32Array(N), Mmap = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2];
+    Lmap[i] = lum(r, g, b);
+    Mmap[i] = Math.max(r, g, b);
+  }
 
-  const dist = new Float32Array(w * h);
-  const hist = new Uint32Array(256);
-  for (let i = 0; i < w * h; i++) {
-    const v = Math.min(255, cdist([d[i * 4], d[i * 4 + 1], d[i * 4 + 2]], cc));
-    dist[i] = v; hist[v | 0]++;
+  // Full-frame slide check: if all 4 image edges are already bright slide paper, keep full frame
+  {
+    const intM = [];
+    for (let y = Math.floor(h * 0.2); y < h * 0.8; y += 2)
+      for (let x = Math.floor(w * 0.2); x < w * 0.8; x += 2) intM.push(Mmap[y * w + x]);
+    intM.sort((a, b) => a - b);
+    const refM = intM[Math.floor(intM.length * 0.75)] || 0;
+    if (refM > 135) {
+      const mMin = Math.max(refM * 0.74, refM - 45);
+      const band = Math.max(2, Math.round(Math.min(w, h) * 0.025));
+      const edgeFrac = (x0, y0, x1, y1) => {
+        let ok = 0, tot = 0;
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+          tot++; if (Mmap[y * w + x] >= mMin) ok++;
+        }
+        return ok / Math.max(1, tot);
+      };
+      const fT = edgeFrac(0, 0, w, band);
+      const fB = edgeFrac(0, h - band, w, h);
+      const fL = edgeFrac(0, 0, band, h);
+      const fR = edgeFrac(w - band, 0, w, h);
+      if (Math.min(fT, fB, fL, fR) >= 0.82) return full;
+    }
   }
-  const otsuT = otsu(hist);
-  const tries = [...new Set([12, 16, 20, 25, 30, 36, 44, 54, 66, 80, clamp(otsuT, 20, 95)])].sort((p, q) => p - q);
+
+  // Collect candidate seeds: center window + upper-center window (portrait lecture slides sit in top half)
+  // + brightest low-variance interior block
+  const sampleSeed = (x0, y0, x1, y1, brightHalf = false) => {
+    const px = [];
+    for (let y = Math.floor(h * y0); y < Math.ceil(h * y1); y++)
+      for (let x = Math.floor(w * x0); x < Math.ceil(w * x1); x++) {
+        const i = y * w + x;
+        px.push({ i, m: Mmap[i], l: Lmap[i], r: d[i * 4], g: d[i * 4 + 1], b: d[i * 4 + 2] });
+      }
+    if (!px.length) return null;
+    px.sort((a, b) => a.m - b.m);
+    const sub = brightHalf ? px.slice(Math.floor(px.length * 0.45)) : px;
+    const medOf = (fn) => { const a = sub.map(fn).sort((p, q) => p - q); return a[a.length >> 1]; };
+    return {
+      cc: [medOf(p => p.r), medOf(p => p.g), medOf(p => p.b)],
+      mRef: medOf(p => p.m),
+      lRef: medOf(p => p.l),
+      box: [Math.floor(w * x0), Math.floor(h * y0), Math.ceil(w * x1), Math.ceil(h * y1)],
+    };
+  };
+
+  const seeds = [];
+  const addSeed = (sd) => {
+    if (!sd) return;
+    if (seeds.some(s => cdist(s.cc, sd.cc) < 22 && Math.abs(s.mRef - sd.mRef) < 16 &&
+      Math.abs((s.box[1] + s.box[3]) - (sd.box[1] + sd.box[3])) < h * 0.25)) return;
+    seeds.push(sd);
+  };
+  addSeed(sampleSeed(0.22, 0.14, 0.78, 0.46, true));
+  addSeed(sampleSeed(0.30, 0.30, 0.70, 0.70, false));
+
+  // Find brightest uniform patch inside x:[0.16..0.84], y:[0.14..0.68] (skips ceiling lamps at y<0.14)
+  {
+    let bestPatch = null, bestScore = -1;
+    const pw = Math.max(10, Math.round(w * 0.12)), ph = Math.max(10, Math.round(h * 0.10));
+    for (let py = Math.floor(h * 0.14); py + ph <= Math.ceil(h * 0.68); py += Math.max(4, ph >> 1)) {
+      for (let px = Math.floor(w * 0.16); px + pw <= Math.ceil(w * 0.84); px += Math.max(4, pw >> 1)) {
+        const ms = [];
+        for (let y = py; y < py + ph; y += 2) for (let x = px; x < px + pw; x += 2) ms.push(Mmap[y * w + x]);
+        ms.sort((a, b) => a - b);
+        const mMed = ms[ms.length >> 1], iqr = ms[Math.floor(ms.length * 0.85)] - ms[Math.floor(ms.length * 0.15)];
+        const sc = mMed - iqr * 1.4;
+        if (sc > bestScore) { bestScore = sc; bestPatch = [px / w, py / h, (px + pw) / w, (py + ph) / h]; }
+      }
+    }
+    if (bestPatch) addSeed(sampleSeed(...bestPatch, false));
+  }
+
+  // Score physical edge support of a quad on the downsampled image.
+  const scoreQuad = (quad, quadness, area) => {
+    const sideScores = [];
+    const sideInMedM = [];
+    const innerMs = [];
+    for (let side = 0; side < 4; side++) {
+      const [x1, y1] = quad[side], [x2, y2] = quad[(side + 1) % 4];
+      const len = Math.hypot(x2 - x1, y2 - y1);
+      if (len < 10) return null;
+      const u = (x2 - x1) / len, v = (y2 - y1) / len;
+      let onBorder = 0;
+      const samples = 22;
+      const thisSideM = [];
+      for (let k = 1; k <= samples; k++) {
+        const t = len * (0.06 + 0.88 * (k - 1) / (samples - 1));
+        const px = x1 + u * t, py = y1 + v * t;
+        if (px <= 2.5 || px >= w - 2.5 || py <= 2.5 || py >= h - 2.5) onBorder++;
+      }
+      if (onBorder / samples >= 0.72) {
+        sideScores.push(0.84);
+        for (let k = 1; k <= samples; k += 2) {
+          const t = len * (0.1 + 0.8 * (k - 1) / (samples - 1));
+          const ix = clamp(Math.round(x1 + u * t - v * 5), 0, w - 1);
+          const iy = clamp(Math.round(y1 + v * t + u * 5), 0, h - 1);
+          const m = Mmap[iy * w + ix];
+          innerMs.push(m); thisSideM.push(m);
+        }
+        sideInMedM.push(medianVal(thisSideM));
+        continue;
+      }
+
+      let strong = 0, sumPt = 0, validPts = 0;
+      for (let k = 1; k <= samples; k++) {
+        const t = len * (0.08 + 0.84 * (k - 1) / (samples - 1));
+        const bx = x1 + u * t, by = y1 + v * t;
+        let inM = -1, inL = 0, inR = 0, inG = 0, inB = 0;
+        for (const di of [2, 4]) {
+          const ix = Math.round(bx - v * di), iy = Math.round(by + u * di);
+          if (ix < 0 || iy < 0 || ix >= w || iy >= h) continue;
+          const idx = iy * w + ix;
+          if (Mmap[idx] > inM) {
+            inM = Mmap[idx]; inL = Lmap[idx];
+            inR = d[idx * 4]; inG = d[idx * 4 + 1]; inB = d[idx * 4 + 2];
+          }
+        }
+        if (inM < 0) continue;
+        innerMs.push(inM); thisSideM.push(inM);
+        let outM = 999, outL = 999, outR = 0, outG = 0, outB = 0, gotOut = false;
+        for (const dout of [2, 4]) {
+          const ox = Math.round(bx + v * dout), oy = Math.round(by - u * dout);
+          if (ox < 0 || oy < 0 || ox >= w || oy >= h) continue;
+          const idx = oy * w + ox;
+          gotOut = true;
+          if (Mmap[idx] < outM) {
+            outM = Mmap[idx]; outL = Lmap[idx];
+            outR = d[idx * 4]; outG = d[idx * 4 + 1]; outB = d[idx * 4 + 2];
+          }
+        }
+        if (!gotOut) continue;
+        validPts++;
+        const dropM = inM - outM;
+        const dropL = inL - outL;
+        const stepC = Math.hypot(inR - outR, inG - outG, inB - outB);
+        const outChroma = Math.max(outR, outG, outB) - Math.min(outR, outG, outB);
+        const inChroma = Math.max(inR, inG, inB) - Math.min(inR, inG, inB);
+        let pt = 0;
+        if (dropM >= 12 || dropL >= 12) {
+          pt = clamp(Math.max(dropM, dropL) / 42, 0, 1);
+        }
+        if (stepC >= 18 && outChroma <= 18 && (dropM >= 3 || inChroma >= 22)) {
+          pt = Math.max(pt, clamp(stepC / 40, 0, 1));
+        }
+        if (outM >= inM - 10 && outM >= 185 && !(outChroma <= 16 && inChroma >= 24 && stepC >= 22)) {
+          pt = 0;
+        }
+        sumPt += pt;
+        if (pt >= 0.35) strong++;
+      }
+      if (!validPts) return null;
+      sideScores.push(0.55 * (strong / validPts) + 0.45 * (sumPt / validPts));
+      sideInMedM.push(medianVal(thisSideM));
+    }
+
+    const minSide = Math.min(...sideScores);
+    const meanSide = (sideScores[0] + sideScores[1] + sideScores[2] + sideScores[3]) / 4;
+    innerMs.sort((a, b) => a - b);
+    const p15M = innerMs[Math.floor(innerMs.length * 0.15)] || 0;
+    const p75M = innerMs[Math.floor(innerMs.length * 0.75)] || 1;
+    const unif = clamp(p15M / Math.max(1, p75M), 0, 1);
+    const minSideRatio = clamp(Math.min(...sideInMedM) / Math.max(1, Math.max(...sideInMedM)), 0, 1);
+
+    // Penalise strongly lopsided trapezoids (e.g. one side vertical, opposite side leaked diagonally to screen bezel)
+    const angL = Math.atan2(quad[3][0] - quad[0][0], quad[3][1] - quad[0][1]) * 180 / Math.PI;
+    const angR = Math.atan2(quad[2][0] - quad[1][0], quad[2][1] - quad[1][1]) * 180 / Math.PI;
+    const angT = Math.atan2(quad[1][1] - quad[0][1], quad[1][0] - quad[0][0]) * 180 / Math.PI;
+    const angB = Math.atan2(quad[2][1] - quad[3][1], quad[2][0] - quad[3][0]) * 180 / Math.PI;
+    const asymV = Math.max(0, Math.abs(angL - angR) - 6) + Math.max(0, Math.abs(angL + angR) - 10) * 0.5;
+    const asymH = Math.max(0, Math.abs(angT - angB) - 6);
+    const skewPen = (asymV + asymH) * 0.028;
+
+    const score = minSide * 1.45 + meanSide * 0.85 + quadness * 0.9 + unif * 0.45 + minSideRatio * 0.35 + Math.min(area, 0.55) * 0.20 - skewPen;
+    return { score, minSide, meanSide, unif, minSideRatio };
+  };
+
   const results = [];
-  for (const T of tries) {
-    const r = regionQuad(dist, w, h, T);
-    if (!r) continue;
+  const seen = [];
+  const pushCand = (r, mode) => {
+    if (!r || r.quadness < 0.80) return;
     const area = polyArea(r.quad) / (w * h);
-    if (area < 0.06 || area > 0.97) continue;
-    results.push({ ...r, area, T });
+    if (area < 0.06 || area > 0.97) return;
+    if (seen.some(q => q.every((p, i) => Math.hypot(p[0] - r.quad[i][0], p[1] - r.quad[i][1]) < 3))) return;
+    const sc = scoreQuad(r.quad, r.quadness, area);
+    if (!sc) return;
+    seen.push(r.quad);
+    results.push({ ...r, area, mode, ...sc });
+  };
+
+  const dist = new Float32Array(N);
+  const hist = new Uint32Array(256);
+
+  for (const sd of seeds) {
+    // 1. DLP-invariant brightness / max-channel map
+    for (let i = 0; i < N; i++) {
+      const dm = Mmap[i] < sd.mRef ? (sd.mRef - Mmap[i]) : (Mmap[i] - sd.mRef) * 0.35;
+      const darkPen = Lmap[i] < sd.lRef - 95 ? (sd.lRef - 95 - Lmap[i]) * 0.5 : 0;
+      dist[i] = Math.min(255, dm + darkPen);
+    }
+    for (const T of [16, 24, 34, 48, 66, 86]) {
+      pushCand(regionQuad(dist, w, h, T, sd.box, 1), 'bright');
+      if (T === 34 || T === 48) pushCand(regionQuad(dist, w, h, T, sd.box, 0), 'bright0');
+    }
+
+    // 2. Luminance map
+    for (let i = 0; i < N; i++) dist[i] = Math.min(255, Math.abs(Lmap[i] - sd.lRef));
+    for (const T of [20, 36, 56]) {
+      pushCand(regionQuad(dist, w, h, T, sd.box, 1), 'lum');
+    }
+
+    // 3. RGB color-distance map
+    hist.fill(0);
+    for (let i = 0; i < N; i++) {
+      const v = Math.min(255, cdist([d[i * 4], d[i * 4 + 1], d[i * 4 + 2]], sd.cc));
+      dist[i] = v; hist[v | 0]++;
+    }
+    const otsuT = otsu(hist);
+    const tries = [...new Set([16, 26, 40, 58, clamp(otsuT, 20, 90)])];
+    for (const T of tries) {
+      pushCand(regionQuad(dist, w, h, T, sd.box, 1), 'color');
+    }
   }
+
   if (!results.length) return full;
-  // the innermost clean quadrilateral: the slide rather than the screen around it
-  const good = results.filter((r) => r.quadness > 0.92);
-  const pick = good.length ? good.sort((p, q) => p.area - q.area)[0] : results.sort((p, q) => q.quadness - p.quadness)[0];
-  // the coarse mask sits a little inside the real edge: grow 1% from the centre
-  const cx = pick.quad.reduce((a, p) => a + p[0], 0) / 4, cy = pick.quad.reduce((a, p) => a + p[1], 0) / 4;
-  const coarse = pick.quad.map(([x, y]) => [clamp((cx + (x - cx) * 1.012) / s, 0, W0), clamp((cy + (y - cy) * 1.012) / s, 0, H0)]);
-  return refineEdges(source, coarse, cc);
+
+  const strong = results.filter(r => r.minSide >= 0.42 && r.quadness >= 0.85);
+  const pool = strong.length ? strong : results;
+  pool.sort((a, b) => b.score - a.score);
+  let pick = pool[0];
+
+  // If a tighter inner candidate ALSO has real borders on all 4 sides (projected slide inside wider grey screen),
+  // prefer the tighter slide when it trims dimmer left/right unlit screen margins (never chop ONLY a top title bar!).
+  if (strong.length > 1) {
+    const insideWithTol = (inner, outer) => {
+      const cx = inner.reduce((a, p) => a + p[0], 0) / 4, cy = inner.reduce((a, p) => a + p[1], 0) / 4;
+      return inner.every(([x, y]) => inQuad(outer, cx + (x - cx) * 0.92, cy + (y - cy) * 0.92));
+    };
+    const spanX = (q) => ((q[1][0] - q[0][0]) + (q[2][0] - q[3][0])) / 2;
+    const nested = strong.filter(r =>
+      r !== pick && r.area < pick.area * 0.93 && r.area > pick.area * 0.42 &&
+      spanX(r.quad) < spanX(pick.quad) * 0.96 && // must trim side screen margins, not only a top title banner
+      r.minSide >= 0.46 && r.quadness >= 0.88 &&
+      (r.minSideRatio >= pick.minSideRatio + 0.05 || r.unif >= pick.unif + 0.025) &&
+      insideWithTol(r.quad, pick.quad)
+    );
+    if (nested.length) {
+      nested.sort((a, b) => (b.minSideRatio + b.unif + b.minSide) - (a.minSideRatio + a.unif + a.minSide));
+      pick = nested[0];
+    }
+  }
+
+  // Expand top edge upward across an internal dark horizontal bar (e.g. Beamer title banner or
+  // mid-slide divider like "Twierdzenie") if bright slide content of the same width continues right above it,
+  // without ever crossing a pitch-black screen bezel or dark ceiling.
+  let pickedQuad = pick.quad.map(p => [...p]);
+  {
+    const [tl, tr, br, bl] = pickedQuad;
+    const hL = Math.hypot(tl[0] - bl[0], tl[1] - bl[1]);
+    const hR = Math.hypot(tr[0] - br[0], tr[1] - br[1]);
+    const qH = (hL + hR) / 2;
+    const uLx = (tl[0] - bl[0]) / Math.max(1, hL), uLy = (tl[1] - bl[1]) / Math.max(1, hL);
+    const uRx = (tr[0] - br[0]) / Math.max(1, hR), uRy = (tr[1] - br[1]) / Math.max(1, hR);
+    // Estimate bright interior M of the picked slide just below the top edge
+    const refSamples = [];
+    for (let k = 1; k <= 18; k++) {
+      const t = 0.1 + 0.8 * (k - 1) / 17;
+      for (const dy of [4, 9, 15]) {
+        const px = Math.round((tl[0] + (tr[0] - tl[0]) * t) - uLx * dy);
+        const py = Math.round((tl[1] + (tr[1] - tl[1]) * t) - uLy * dy);
+        if (px >= 0 && py >= 0 && px < w && py < h) refSamples.push(Mmap[py * w + px]);
+      }
+    }
+    refSamples.sort((a, b) => a - b);
+    const slideM = refSamples[Math.floor(refSamples.length * 0.75)] || 0;
+    if (slideM > 140 && qH > 20) {
+      const maxUp = Math.min(Math.round(qH * 0.65), Math.floor(Math.min(tl[1], tr[1])));
+      const rowMed = (step) => {
+        const lx = tl[0] + uLx * step, ly = tl[1] + uLy * step;
+        const rx = tr[0] + uRx * step, ry = tr[1] + uRy * step;
+        if (ly < 0 || ry < 0 || lx < 0 || rx >= w) return -1;
+        const ms = [];
+        for (let k = 0; k < 20; k++) {
+          const t = 0.10 + 0.80 * k / 19;
+          const px = Math.round(lx + (rx - lx) * t), py = Math.round(ly + (ry - ly) * t);
+          if (px >= 0 && py >= 0 && px < w && py < h) ms.push(Mmap[py * w + px]);
+        }
+        if (ms.length < 12) return -1;
+        ms.sort((a, b) => a - b);
+        // 35th percentile across the row: stays high across uniform slide paper, drops if ceiling/bezel interrupts
+        return ms[Math.floor(ms.length * 0.35)];
+      };
+      const barFloor = Math.max(92, slideM * 0.48);
+      const brightThr = Math.max(slideM * 0.78, slideM - 42);
+      // Scan upward through a potential internal bar (1..16px tall) to see if bright slide resumes above it
+      let brightStart = -1;
+      let hitBezel = false;
+      for (let step = 1; step <= Math.min(maxUp, 18); step++) {
+        const m = rowMed(step);
+        if (m < barFloor) { hitBezel = true; break; }
+        if (step >= 3 && m >= brightThr) {
+          // Confirm sustained bright region (at least 3 consecutive rows)
+          if (rowMed(step + 1) >= brightThr && rowMed(step + 2) >= brightThr) {
+            brightStart = step;
+            break;
+          }
+        }
+      }
+      if (!hitBezel && brightStart > 0) {
+        let topStep = brightStart;
+        for (let step = brightStart; step <= maxUp; step++) {
+          const m = rowMed(step);
+          if (m >= brightThr) { topStep = step; continue; }
+          if (m < barFloor) break;
+          // Allow a thin secondary internal divider (<= 6px) only if bright slide resumes right above it
+          let resumed = false;
+          for (let j = 1; j <= 6 && step + j <= maxUp; j++) {
+            const mj = rowMed(step + j);
+            if (mj < barFloor) break;
+            if (mj >= brightThr && rowMed(step + j + 1) >= brightThr) { resumed = true; break; }
+          }
+          if (!resumed) break;
+        }
+        if (topStep >= brightStart + 2) {
+          pickedQuad[0] = [clamp(tl[0] + uLx * topStep, 0, w), clamp(tl[1] + uLy * topStep, 0, h)];
+          pickedQuad[1] = [clamp(tr[0] + uRx * topStep, 0, w), clamp(tr[1] + uRy * topStep, 0, h)];
+        }
+      }
+    }
+  }
+
+  const cx = pickedQuad.reduce((a, p) => a + p[0], 0) / 4, cy = pickedQuad.reduce((a, p) => a + p[1], 0) / 4;
+  const coarse = pickedQuad.map(([x, y]) => [
+    x <= 1.5 ? 0 : x >= w - 1.5 ? W0 : clamp((cx + (x - cx) * 1.008) / s, 0, W0),
+    y <= 1.5 ? 0 : y >= h - 1.5 ? H0 : clamp((cy + (y - cy) * 1.008) / s, 0, H0),
+  ]);
+  return refineEdges(source, coarse);
 }
 
-// Search along normals to the coarse outline. Fit each side independently,
-// so a lectern covering a corner doesn't move the intersection of two sides.
-function refineEdges(source, quad, paper) {
+// Search along normals to the coarse outline using local interior background (DLP-band safe).
+// Fit each side independently, so a lectern, head, or clipped border doesn't corrupt the other sides.
+function refineEdges(source, quad) {
   const { width: w, height: h } = source;
-  const pixels = source.getContext('2d').getImageData(0, 0, w, h).data;
-  const radius = Math.ceil(Math.max(w, h) * 0.036);
+  const pixels = source.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+  const radius = Math.ceil(Math.max(w, h) * 0.032);
   const median = a => a.sort((a, b) => a - b)[a.length >> 1];
+
+  const pxAt = (X, Y) => {
+    const i = (Y * w + X) * 4;
+    const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+    return [r, g, b, Math.max(r, g, b), lum(r, g, b)];
+  };
+
   const lines = quad.map(([x, y], side) => {
     const [ex, ey] = quad[(side + 1) % 4];
     const len = Math.hypot(ex - x, ey - y);
+    if (len < 20) return null;
     const u = (ex - x) / len, v = (ey - y) / len;
+    const fallbackLine = [-v, u, -v * x + u * y];
+
+    // If this side lies on the image border, keep it locked to the image border
+    let onEdge = 0;
+    for (let k = 0; k <= 10; k++) {
+      const px = x + u * (len * k / 10), py = y + v * (len * k / 10);
+      if (px <= 5 || px >= w - 5 || py <= 5 || py >= h - 5) onEdge++;
+    }
+    if (onEdge >= 8) return fallbackLine;
+
     const points = [];
-    for (let k = 5; k <= 95; k++) {
+    for (let k = 6; k <= 94; k++) {
       const t = len * k / 100;
-      const sample = d => {
-        const X = Math.floor(x + u * t - v * d), Y = Math.floor(y + v * t + u * d);
-        if (X < 0 || Y < 0 || X >= w || Y >= h) return NaN;
-        const i = (Y * w + X) * 4;
-        return Math.hypot(pixels[i] - paper[0], pixels[i+1] - paper[1], pixels[i+2] - paper[2]);
+      const bx = x + u * t, by = y + v * t;
+      // Estimate LOCAL interior slide paper color (brightest M pixel at +8..+28px inward, skipping text)
+      let ref = null;
+      for (const di of [8, 14, 20, 28]) {
+        const X = Math.floor(bx - v * di), Y = Math.floor(by + u * di);
+        if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+        const p = pxAt(X, Y);
+        if (!ref || p[3] > ref[3]) ref = p;
+      }
+      if (!ref) continue;
+
+      const sampleAt = (d) => {
+        const X = Math.floor(bx - v * d), Y = Math.floor(by + u * d);
+        if (X < 0 || Y < 0 || X >= w || Y >= h) return null;
+        return pxAt(X, Y);
       };
-      let best = 10, offset;
+
+      let best = 12, offset = null;
       for (let d = -radius; d <= radius; d++) {
-        const inner = sample(d + 4);
-        if (inner > 48 || sample(d - 10) < 42) continue;
-        const score = sample(d - 2) - sample(d + 2) - 0.45 * inner;
+        const pIn = sampleAt(d + 4);
+        const pOut = sampleAt(d - 8);
+        const pM = sampleAt(d - 2);
+        const pP = sampleAt(d + 2);
+        if (!pIn || !pOut || !pM || !pP) continue;
+        // Inner pixel must match local interior slide paper
+        const inDist = Math.hypot(pIn[0] - ref[0], pIn[1] - ref[1], pIn[2] - ref[2]);
+        if (inDist > 42 || ref[3] - pIn[3] > 28) continue;
+        // Outer pixel must be genuinely darker or a neutral-screen step (never a same-brightness DLP split!)
+        const outDropM = ref[3] - pOut[3];
+        const outDropL = ref[4] - pOut[4];
+        const outDist = Math.hypot(pOut[0] - ref[0], pOut[1] - ref[1], pOut[2] - ref[2]);
+        const outChroma = Math.max(pOut[0], pOut[1], pOut[2]) - Math.min(pOut[0], pOut[1], pOut[2]);
+        const validOut = outDropM >= 16 || outDropL >= 16 || (outDist >= 26 && outChroma <= 20 && outDropM >= 4);
+        if (!validOut) continue;
+        const stepM = pP[3] - pM[3];
+        const stepC = Math.hypot(pM[0] - ref[0], pM[1] - ref[1], pM[2] - ref[2]) -
+                      Math.hypot(pP[0] - ref[0], pP[1] - ref[1], pP[2] - ref[2]);
+        const score = Math.max(stepM * 1.15, stepC * 0.9) - 0.35 * inDist;
         if (score > best) { best = score; offset = d; }
       }
       if (offset != null) points.push([t, offset]);
     }
-    if (points.length < 36) return null;
-    // Look for consensus even when letters near the margin create stronger peaks.
+    if (points.length < 30) return fallbackLine;
+
+    // Consensus line even when text near the margin creates local peaks
     let support = [];
-    for (const [t,d] of points) for (const [s,e] of points) {
-      if (s - t < len * 0.2) continue;
-      const slope = (e-d)/(s-t);
-      if (Math.abs(slope) > 0.14) continue;
-      const group = points.filter(([x,y]) => Math.abs(y-d-slope*(x-t)) < 3.5);
-      if (group.length > support.length) support = group;
+    for (let i = 0; i < points.length; i++) {
+      const [t, d] = points[i];
+      for (let j = i + 1; j < points.length; j++) {
+        const [s, e] = points[j];
+        if (s - t < len * 0.2) continue;
+        const slope = (e - d) / (s - t);
+        if (Math.abs(slope) > 0.14) continue;
+        const group = points.filter(([px, py]) => Math.abs(py - d - slope * (px - t)) < 3.5);
+        if (group.length > support.length) support = group;
+      }
     }
-    if (support.length < 36) return null;
+    if (support.length < 30) return fallbackLine;
     const slopes = [];
-    for (const [t,d] of support) for (const [s,e] of support)
-      if (s - t > len * 0.2) slopes.push((e-d)/(s-t));
-    const m = median(slopes), b = median(support.map(([t,d]) => d-m*t));
-    const a = -v - m*u, c = u - m*v;
-    return [a, c, a*x + c*y + b + Math.max(3, len * 0.005)];
+    for (let i = 0; i < support.length; i++) {
+      const [t, d] = support[i];
+      for (let j = i + 1; j < support.length; j++) {
+        const [s, e] = support[j];
+        if (s - t > len * 0.2) slopes.push((e - d) / (s - t));
+      }
+    }
+    const m = median(slopes), b = median(support.map(([t, d]) => d - m * t));
+    const a = -v - m * u, c = u - m * v;
+    return [a, c, a * x + c * y + b + Math.max(1.5, len * 0.002)];
   });
+
   if (lines.some(l => !l)) return quad;
-  const refined = lines.map(([a,b,c], i) => {
-    const [d,e,f] = lines[(i+3)%4], det = a*e - b*d;
-    return [(c*e - b*f)/det, (a*f - c*d)/det];
+  const refined = lines.map(([a, b, c], i) => {
+    const [d, e, f] = lines[(i + 3) % 4], det = a * e - b * d;
+    if (Math.abs(det) < 1e-6) return quad[i];
+    return [(c * e - b * f) / det, (a * f - c * d) / det];
   });
-  return refined.every(([x,y],i) => x >= 0 && x <= w && y >= 0 && y <= h &&
-    Math.hypot(x-quad[i][0], y-quad[i][1]) < radius*2) ? refined : quad;
+  return refined.every(([x, y], i) => x >= -2 && x <= w + 2 && y >= -2 && y <= h + 2 &&
+    Math.hypot(x - quad[i][0], y - quad[i][1]) < radius * 2.2)
+    ? refined.map(([x, y]) => [clamp(x, 0, w), clamp(y, 0, h)])
+    : quad;
 }
 
-function regionQuad(dist, w, h, T) {
+function regionQuad(dist, w, h, T, seedBox, morphR = 1) {
   let m = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) m[i] = dist[i] < T ? 1 : 0;
-  m = morph(m, w, h, 2, true); m = morph(m, w, h, 2, false);
+  if (morphR > 0) { m = morph(m, w, h, morphR, true); m = morph(m, w, h, morphR, false); }
+  const [bx0, by0, bx1, by1] = seedBox || [Math.floor(w * 0.35), Math.floor(h * 0.35), Math.ceil(w * 0.65), Math.ceil(h * 0.65)];
+  const scx = (bx0 + bx1) / 2, scy = (by0 + by1) / 2;
   let seed = -1, bestD = 1e9;
-  for (let y = Math.floor(h * 0.35); y < h * 0.65; y++)
-    for (let x = Math.floor(w * 0.35); x < w * 0.65; x++) {
+  for (let y = Math.max(0, by0); y < Math.min(h, by1); y++)
+    for (let x = Math.max(0, bx0); x < Math.min(w, bx1); x++) {
       const i = y * w + x;
-      if (m[i]) { const dd = Math.hypot(x - w / 2, y - h / 2); if (dd < bestD) { bestD = dd; seed = i; } }
+      if (m[i]) { const dd = Math.hypot(x - scx, y - scy); if (dd < bestD) { bestD = dd; seed = i; } }
     }
   if (seed < 0) return null;
   const comp = new Uint8Array(w * h);
@@ -165,22 +682,7 @@ function regionQuad(dist, w, h, T) {
       const j = ny * w + nx; if (!comp[j] && !out[j]) { out[j] = 1; st2.push(j); }
     }
   }
-  let tl, tr, br, bl, a = 0;
-  let sTL = 1e9, sBR = -1e9, sTR = -1e9, sBL = 1e9;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    if (out[y * w + x]) continue; a++;
-    if (x + y < sTL) { sTL = x + y; tl = [x, y]; }
-    if (x + y > sBR) { sBR = x + y; br = [x + 1, y + 1]; }
-    if (x - y > sTR) { sTR = x - y; tr = [x + 1, y]; }
-    if (x - y < sBL) { sBL = x - y; bl = [x, y + 1]; }
-  }
-  const quad = [tl, tr, br, bl];
-  const pa = polyArea(quad);
-  if (!pa) return null;
-  // quadness: how well the region fills its quad, and how little spills outside it
-  let inside = 0;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (!out[y * w + x] && inQuad(quad, x + 0.5, y + 0.5)) inside++;
-  return { quad, quadness: Math.min(inside / pa, (2 * inside - a) / pa) };
+  return fitMaskQuad(out, w, h);
 }
 
 function inQuad(q, x, y) {
@@ -289,26 +791,34 @@ export function warp(srcCanvas, quad, W, H) {
 export function prepare(img, { geometryOnly = false } = {}) {
   const { width: W, height: H, data } = img;
   const N = W * H;
-  // global background = most common quantised colour
+  // global background = most common quantised colour + luminance quantile for polarity
   const bins = new Uint32Array(4096), sums = new Float64Array(4096 * 3);
+  const lumHist = new Uint32Array(256);
+  let lumTot = 0;
   for (let i = 0; i < N; i += 2) {
     const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
     const k = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
     bins[k]++; sums[k * 3] += r; sums[k * 3 + 1] += g; sums[k * 3 + 2] += b;
+    lumHist[clamp(lum(r, g, b) | 0, 0, 255)]++; lumTot++;
   }
-  // smooth bins across neighbours in luminance (gradients spread over bins)
   let bk = 0, bv = 0;
   for (let k = 0; k < 4096; k++) if (bins[k] > bv) { bv = bins[k]; bk = k; }
   const gbg = [sums[bk * 3] / bv, sums[bk * 3 + 1] / bv, sums[bk * 3 + 2] / bv];
+  let p75L = 0, accL = 0;
+  for (let v = 0; v < 256; v++) { accL += lumHist[v]; if (accL >= lumTot * 0.75) { p75L = v; break; } }
   const gL = lum(...gbg);
-  const polarity = gL >= 105 ? 'light' : 'dark';
+  const polarity = (gL >= 105 || p75L >= 118) ? 'light' : 'dark';
   const chroma = (c) => { const l = lum(...c); return [c[0] - l, c[1] - l, c[2] - l]; };
+  const chromaDist = (a, b) => {
+    const ca = chroma(a), cb = chroma(b);
+    return Math.hypot(ca[0] - cb[0], ca[1] - cb[1], ca[2] - cb[2]);
+  };
   const gch = chroma(gbg);
 
-  // block background
-  const bs = Math.max(24, Math.round(Math.max(W, H) / 22));
+  // Finer block grid tracks uneven lighting and DLP rolling-shutter color-wheel bands cleanly
+  const bs = Math.max(20, Math.round(Math.max(W, H) / 28));
   const gx = Math.ceil(W / bs), gy = Math.ceil(H / bs);
-  const grid = new Float32Array(gx * gy * 3), valid = new Uint8Array(gx * gy);
+  const rawGrid = new Float32Array(gx * gy * 3), hasRaw = new Uint8Array(gx * gy);
   const ls = [];
   for (let by = 0; by < gy; by++) for (let bx = 0; bx < gx; bx++) {
     ls.length = 0;
@@ -316,24 +826,113 @@ export function prepare(img, { geometryOnly = false } = {}) {
     for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) {
       const i = (y * W + x) * 4; ls.push(lum(data[i], data[i + 1], data[i + 2]));
     }
+    if (!ls.length) continue;
     const sorted = Float32Array.from(ls).sort();
-    const lo = sorted[Math.floor(sorted.length * (polarity === 'light' ? 0.6 : 0.05))];
-    const hi = sorted[Math.floor(sorted.length * (polarity === 'light' ? 0.95 : 0.4))];
+    const lo = sorted[Math.floor(sorted.length * (polarity === 'light' ? 0.65 : 0.05))];
+    const hi = sorted[Math.floor(sorted.length * (polarity === 'light' ? 0.95 : 0.35))];
     let r = 0, g = 0, b = 0, n = 0;
     for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) {
       const i = (y * W + x) * 4; const l = lum(data[i], data[i + 1], data[i + 2]);
       if (l >= lo && l <= hi) { r += data[i]; g += data[i + 1]; b += data[i + 2]; n++; }
     }
     if (!n) continue;
-    const c = [r / n, g / n, b / n], l = lum(...c), ch = chroma(c);
-    const chd = Math.hypot(ch[0] - gch[0], ch[1] - gch[1], ch[2] - gch[2]);
-    const ok = chd < 26 && (polarity === 'light' ? l > gL * 0.5 && l < gL * 1.35 + 20 : Math.abs(l - gL) < 45);
     const k = (by * gx + bx) * 3;
-    grid[k] = c[0]; grid[k + 1] = c[1]; grid[k + 2] = c[2]; valid[by * gx + bx] = ok ? 1 : 0;
+    rawGrid[k] = r / n; rawGrid[k + 1] = g / n; rawGrid[k + 2] = b / n;
+    hasRaw[by * gx + bx] = 1;
   }
-  // fill invalid blocks from neighbours
+
+  // Detect 1D DLP rolling-shutter color banding along columns (portrait) or rows (landscape).
+  // A DLP color band affects the entire column/row from margin to margin, whereas a colored slide box
+  // occupies only a fraction of its column/row and deviates from the strip median.
+  let bandAxis = null;
+  let colBg = null, rowBg = null;
+  if (polarity === 'light' && gx >= 4 && gy >= 4) {
+    const stripMed = (coords) => {
+      const rs = [], gs = [], bs2 = [];
+      for (const idx of coords) {
+        if (!hasRaw[idx]) continue;
+        const r = rawGrid[idx * 3], g = rawGrid[idx * 3 + 1], b = rawGrid[idx * 3 + 2];
+        if (lum(r, g, b) < 85 && Math.max(r, g, b) < 120) continue;
+        rs.push(r); gs.push(g); bs2.push(b);
+      }
+      if (!rs.length) return [...gbg];
+      return [medianVal(rs), medianVal(gs), medianVal(bs2)];
+    };
+    colBg = Array.from({ length: gx }, (_, bx) => {
+      const idxs = [];
+      for (let by = 0; by < gy; by++) idxs.push(by * gx + bx);
+      return stripMed(idxs);
+    });
+    rowBg = Array.from({ length: gy }, (_, by) => {
+      const idxs = [];
+      for (let bx = 0; bx < gx; bx++) idxs.push(by * gx + bx);
+      return stripMed(idxs);
+    });
+    const stripSpread = (arr) => {
+      let maxD = 0;
+      for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++) {
+        const d = chromaDist(arr[i], arr[j]);
+        if (d > maxD) maxD = d;
+      }
+      return maxD;
+    };
+    const colErrs = [], rowErrs = [];
+    for (let by = 0; by < gy; by++) for (let bx = 0; bx < gx; bx++) {
+      const idx = by * gx + bx; if (!hasRaw[idx]) continue;
+      const c = [rawGrid[idx * 3], rawGrid[idx * 3 + 1], rawGrid[idx * 3 + 2]];
+      colErrs.push(chromaDist(c, colBg[bx]));
+      rowErrs.push(chromaDist(c, rowBg[by]));
+    }
+    const errCol = medianVal(colErrs), errRow = medianVal(rowErrs);
+    const spreadCol = stripSpread(colBg), spreadRow = stripSpread(rowBg);
+    if (spreadCol > 18 && errCol < 24 && errCol <= errRow * 0.95) bandAxis = 'x';
+    else if (spreadRow > 18 && errRow < 24 && errRow < errCol * 0.95) bandAxis = 'y';
+  }
+
+  const grid = new Float32Array(gx * gy * 3), valid = new Uint8Array(gx * gy);
+  for (let by = 0; by < gy; by++) for (let bx = 0; bx < gx; bx++) {
+    const idx = by * gx + bx;
+    if (!hasRaw[idx]) continue;
+    const c = [rawGrid[idx * 3], rawGrid[idx * 3 + 1], rawGrid[idx * 3 + 2]];
+    const ref = bandAxis === 'x' ? colBg[bx] : bandAxis === 'y' ? rowBg[by] : gbg;
+    const refL = lum(...ref);
+    const l = lum(...c);
+    const chd = chromaDist(c, ref);
+    const ok = chd < 28 && (polarity === 'light'
+      ? l > refL * 0.58 && l < refL * 1.35 + 22
+      : Math.abs(l - refL) < 45);
+    grid[idx * 3] = c[0]; grid[idx * 3 + 1] = c[1]; grid[idx * 3 + 2] = c[2];
+    valid[idx] = ok ? 1 : 0;
+  }
+
+  // Fill invalid blocks: first along the DLP banding axis so boxes inherit their own band's color
   let any = valid.some((v) => v);
-  if (!any) { for (let i = 0; i < gx * gy; i++) { grid.set(gbg, i * 3); valid[i] = 1; } }
+  if (!any) {
+    for (let by = 0; by < gy; by++) for (let bx = 0; bx < gx; bx++) {
+      const ref = bandAxis === 'x' ? colBg[bx] : bandAxis === 'y' ? rowBg[by] : gbg;
+      grid.set(ref, (by * gx + bx) * 3); valid[by * gx + bx] = 1;
+    }
+  }
+  if (bandAxis) {
+    const dirs = bandAxis === 'x' ? [[0, -1], [0, 1]] : [[-1, 0], [1, 0]];
+    for (let pass = 0; pass < Math.max(gx, gy); pass++) {
+      let changed = false;
+      const nv = valid.slice();
+      for (let by = 0; by < gy; by++) for (let bx = 0; bx < gx; bx++) {
+        const i = by * gx + bx; if (valid[i]) continue;
+        let r = 0, g = 0, b = 0, n = 0;
+        for (const [dx, dy] of dirs) {
+          const xx = bx + dx, yy = by + dy;
+          if (xx < 0 || yy < 0 || xx >= gx || yy >= gy) continue;
+          const j = yy * gx + xx; if (!valid[j]) continue;
+          r += grid[j * 3]; g += grid[j * 3 + 1]; b += grid[j * 3 + 2]; n++;
+        }
+        if (n) { grid[i * 3] = r / n; grid[i * 3 + 1] = g / n; grid[i * 3 + 2] = b / n; nv[i] = 1; changed = true; }
+      }
+      valid.set(nv);
+      if (!changed) break;
+    }
+  }
   for (let pass = 0; pass < gx + gy; pass++) {
     let changed = false;
     const nv = valid.slice();
@@ -351,6 +950,7 @@ export function prepare(img, { geometryOnly = false } = {}) {
     valid.set(nv);
     if (!changed) break;
   }
+
   // per-pixel background (bilinear)
   const bg = new Uint8ClampedArray(N * 3);
   for (let y = 0; y < H; y++) {
@@ -363,18 +963,54 @@ export function prepare(img, { geometryOnly = false } = {}) {
     }
   }
 
-  // ink strength
-  const dmap = new Uint8Array(N); const hist = new Uint32Array(256);
+  // Channel-reliability-weighted normalisation & ink strength.
+  // In a yellow DLP band (B_bg ≈ 0..20), dividing B directly explodes sensor noise;
+  // weighting reflectance by channel reliability keeps paper white and ink crisp across all bands.
+  const flat = new Uint8ClampedArray(N * 4);
+  const dmap = new Uint8Array(N), hist = new Uint32Array(256);
+  const ocr = new ImageData(W, H), o = ocr.data;
   for (let i = 0; i < N; i++) {
-    const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
-    const br = bg[i * 3], bgg = bg[i * 3 + 1], bb = bg[i * 3 + 2];
-    const L = lum(r, g, b), BL = lum(br, bgg, bb);
-    const dl = polarity === 'light' ? BL - L : L - BL;
-    const dc = Math.hypot(r - L - (br - BL), g - L - (bgg - BL), b - L - (bb - BL));
-    const v = clamp(Math.max(dl * 1.15, dc * 1.2, Math.abs(BL - L) * 0.6), 0, 255) | 0;
-    dmap[i] = v; hist[v]++;
+    const k = i * 4, j = i * 3;
+    const r = data[k], g = data[k + 1], b = data[k + 2];
+    const br = bg[j], bgg = bg[j + 1], bb = bg[j + 2];
+    if (polarity === 'light') {
+      const relR = clamp((br - 22) / 80, 0, 1);
+      const relG = clamp((bgg - 22) / 80, 0, 1);
+      const relB = clamp((bb - 22) / 80, 0, 1);
+      const rr = br > 18 ? clamp(r / br, 0, 1.15) : 1;
+      const rg = bgg > 18 ? clamp(g / bgg, 0, 1.15) : 1;
+      const rb = bb > 18 ? clamp(b / bb, 0, 1.15) : 1;
+      const wr = 0.299 * relR, wg = 0.587 * relG, wb = 0.114 * relB, wsum = wr + wg + wb;
+      const ref = wsum > 0.01 ? (wr * rr + wg * rg + wb * rb) / wsum : lum(r, g, b) / Math.max(1, lum(br, bgg, bb));
+      const fr = clamp((relR * rr + (1 - relR) * ref) * 255, 0, 255);
+      const fg = clamp((relG * rg + (1 - relG) * ref) * 255, 0, 255);
+      const fb = clamp((relB * rb + (1 - relB) * ref) * 255, 0, 255);
+      flat[k] = fr; flat[k + 1] = fg; flat[k + 2] = fb; flat[k + 3] = 255;
+      const fL = lum(fr, fg, fb);
+      const dl = clamp((1 - ref) * 255, 0, 255);
+      const dc = Math.hypot((fr - fL) * relR, (fg - fL) * relG, (fb - fL) * relB);
+      const v = clamp(Math.max(dl * 1.1, dc * 1.15, Math.abs(255 - fL) * 0.55), 0, 255) | 0;
+      dmap[i] = v; hist[v]++;
+    } else {
+      flat[k] = r; flat[k + 1] = g; flat[k + 2] = b; flat[k + 3] = 255;
+      const L = lum(r, g, b), BL = lum(br, bgg, bb);
+      const dl = L - BL;
+      const dc = Math.hypot(r - L - (br - BL), g - L - (bgg - BL), b - L - (bb - BL));
+      const v = clamp(Math.max(dl * 1.15, dc * 1.2, Math.abs(BL - L) * 0.6), 0, 255) | 0;
+      dmap[i] = v; hist[v]++;
+      for (let ch = 0; ch < 3; ch++) o[k + ch] = 255 - clamp(((data[k + ch] - bg[j + ch]) * 255) / Math.max(40, 255 - bg[j + ch]), 0, 255);
+      o[k + 3] = 255;
+    }
   }
-  const T = clamp(otsu(hist), 26, 85);
+
+  // Outlier-resistant Otsu: ignore extreme-dark border/head obstructions (>145 when minor)
+  // so a small dark corner occlusion cannot inflate T to ~80 and erase real text strokes.
+  const otsuHist = hist.slice();
+  const hiCount = hist.slice(146).reduce((a, b) => a + b, 0);
+  if (polarity === 'light' && hiCount < N * 0.14) {
+    for (let v = 146; v < 256; v++) otsuHist[v] = 0;
+  }
+  const T = clamp(otsu(otsuHist), 20, 75);
   const weak = T * 0.55;
   const mask = new Uint8Array(N); const st = [];
   for (let i = 0; i < N; i++) if (dmap[i] >= T) { mask[i] = 1; st.push(i); }
@@ -386,27 +1022,10 @@ export function prepare(img, { geometryOnly = false } = {}) {
     }
   }
 
-  // flattened image (for colours) and OCR image
-  const flat = new Uint8ClampedArray(N * 4), ocr = new ImageData(W, H);
-  const o = ocr.data;
-  for (let i = 0; i < N; i++) {
-    for (let ch = 0; ch < 3; ch++) {
-      const c = data[i * 4 + ch], b = Math.max(1, bg[i * 3 + ch]);
-      let v;
-      if (polarity === 'light') v = (c / b) * 255;
-      else v = c; // keep original on dark boards
-      flat[i * 4 + ch] = v;
-      let ov;
-      if (polarity === 'light') ov = dmap[i] < T * 0.35 ? 255 : v;
-      else ov = 255 - clamp(((c - b) * 255) / Math.max(40, 255 - b), 0, 255);
-      o[i * 4 + ch] = ov;
-    }
-    flat[i * 4 + 3] = 255; o[i * 4 + 3] = 255;
-  }
-  // OCR image: darkness relative to the local maximum, so grey text on tinted boxes reads too
-  {
+  // OCR image for light slides: computed on DLP-normalised `flat` relative to local maximum
+  if (polarity === 'light') {
     const Lm = new Float32Array(N);
-    for (let i = 0; i < N; i++) Lm[i] = lum(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]);
+    for (let i = 0; i < N; i++) Lm[i] = lum(flat[i * 4], flat[i * 4 + 1], flat[i * 4 + 2]);
     const r = Math.max(6, Math.round(Math.min(W, H) / 70));
     const tmp = new Float32Array(N), mx = new Float32Array(N);
     for (let y = 0; y < H; y++) {
@@ -416,22 +1035,26 @@ export function prepare(img, { geometryOnly = false } = {}) {
     for (let x = 0; x < W; x++) for (let y = 0; y < H; y++) {
       let m = 0; for (let k = Math.max(0, y - r); k <= Math.min(H - 1, y + r); k += 2) if (tmp[k * W + x] > m) m = tmp[k * W + x]; mx[y * W + x] = m;
     }
-    if (polarity === 'light') for (let i = 0; i < N; i++) {
+    for (let i = 0; i < N; i++) {
       const ratio = Lm[i] / Math.max(30, mx[i]);
       const v = clamp(((ratio - 0.5) / 0.4) * 255, 0, 255);
       o[i * 4] = o[i * 4 + 1] = o[i * 4 + 2] = v;
+      o[i * 4 + 3] = 255;
     }
   }
+
   let bgOut = gbg;
   const gc = Math.hypot(...gch);
-  // white balance: a light background with a projector or camera tint is white paper/screen.
-  // Every colour is then scaled per channel by the same factor (flat = c / bg, regions use gbg).
   const spread = Math.max(...gbg) - Math.min(...gbg);
-  const whiteBalanced = polarity === 'light' && (gc < 18 || (spread < 100 && gL > 135));
+  // White balance any light board/slide, including strong yellow/blue/cyan DLP projector casts
+  const whiteBalanced = polarity === 'light' && (gc < 22 || gL > 115 || Math.max(...gbg) > 180 || bandAxis !== null);
   if (whiteBalanced) bgOut = [255, 255, 255];
   else if (polarity === 'light') bgOut = gbg.map((v) => clamp(v * Math.min(1.12, 250 / Math.max(...gbg)), 0, 255));
-  const prep = { W, H, polarity, whiteBalanced, bgColor: bgOut, gbg, mask, dmap, T, flat, ocr, bg };
-  if (!geometryOnly && whiteBalanced && spread > 25 && hist.slice(0, 15).reduce((a,b) => a+b, 0) > N*0.65) prep.projection = restoreProjection(prep, data);
+  const prep = { W, H, polarity, whiteBalanced, bgColor: bgOut, gbg, mask, dmap, T, flat, ocr, bg, bandAxis };
+  const bgFrac = hist.slice(0, 20).reduce((a, b) => a + b, 0) / N;
+  if (!geometryOnly && whiteBalanced && bgFrac > 0.45 && (spread > 8 || bandAxis !== null || gL < 246)) {
+    prep.projection = restoreProjection(prep);
+  }
   return prep;
 }
 
@@ -1464,99 +2087,173 @@ function snapChart(ch) {
 //  - ink: every connected stroke (letter, arrow, line) gets one colour from a small shared palette.
 // A projector adds ambient light even to black pixels. Estimate the available
 // contrast from the darkest strokes, then preserve fractional edge coverage.
-function restoreProjection(prep, data) {
-  const { W, H, bg, dmap, ocr, mask } = prep;
+function restoreProjection(prep) {
+  const { W, H, bg, flat, dmap, ocr, mask } = prep;
   const N = W * H, levels = new Uint32Array(256);
-  const delta = new Float32Array(N), regions = new Uint8Array(N);
+  const delta = new Float32Array(N), chroma = new Float32Array(N), regions = new Uint8Array(N);
   for (let i = 0; i < N; i++) {
-    const k = i*4, j = i*3;
-    delta[i] = lum(bg[j]-data[k], bg[j+1]-data[k+1], bg[j+2]-data[k+2]);
-    levels[clamp(Math.round(delta[i]), 0, 255)]++;
+    const k = i * 4, j = i * 3;
+    const fr = flat[k], fg = flat[k + 1], fb = flat[k + 2];
+    const d = clamp(255 - lum(fr, fg, fb), 0, 255);
+    delta[i] = d;
+    // Measure chromatic ink only across channels with reliable local illumination
+    const relR = clamp((bg[j] - 25) / 80, 0, 1);
+    const relG = clamp((bg[j + 1] - 25) / 80, 0, 1);
+    const relB = clamp((bg[j + 2] - 25) / 80, 0, 1);
+    let ch = 0;
+    if (relR > 0.35 && relG > 0.35 && relB > 0.35) {
+      ch = (Math.max(fr, fg, fb) - Math.min(fr, fg, fb)) * Math.min(relR, relG, relB);
+    } else if (relR > 0.35 && relG > 0.35) {
+      ch = Math.abs(fr - fg) * Math.min(relR, relG);
+    } else if (relG > 0.35 && relB > 0.35) {
+      ch = Math.abs(fg - fb) * Math.min(relG, relB);
+    } else if (relR > 0.35 && relB > 0.35) {
+      ch = Math.abs(fr - fb) * Math.min(relR, relB);
+    }
+    chroma[i] = ch;
     regions[i] = dmap[i] >= 15 ? 1 : 0;
   }
-  let range = 255, n = 0;
-  while (range > 40 && (n += levels[range]) < N * 0.004) range--;
-  const out = new ImageData(W,H), pixels = out.data;
+
+  // Estimate per-tile stroke peak while ignoring outer border margins so dark edges or small logos
+  // cannot wash out faint projector text or handwriting.
+  const size = 64, cols = Math.ceil(W / size), rows = Math.ceil(H / size);
+  const rawPeak = new Float32Array(cols * rows);
+  const tilePeaks = [];
+  const mxB = Math.round(W * 0.025), myB = Math.round(H * 0.025);
+  for (let by = 0; by < rows; by++) for (let bx = 0; bx < cols; bx++) {
+    levels.fill(0);
+    let tot = 0, dark = 0;
+    const y0 = Math.max(myB, by * size - 32), y1 = Math.min(H - myB, by * size + 96);
+    const x0 = Math.max(mxB, bx * size - 32), x1 = Math.min(W - mxB, bx * size + 96);
+    for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) {
+      const e = Math.round(Math.max(delta[y * W + x], chroma[y * W + x] * 0.8));
+      levels[clamp(e, 0, 255)]++;
+      tot++;
+      if (e >= 35) dark++;
+    }
+    let peak = 255, count = 0;
+    while (peak > 16 && (count += levels[peak]) < 24) peak--;
+    rawPeak[by * cols + bx] = peak;
+    // Ignore empty white tiles and huge solid-dark tiles when finding the typical stroke black-point
+    if (peak >= 22 && tot > 0 && dark / tot < 0.6) tilePeaks.push(peak);
+  }
+  const range = tilePeaks.length ? clamp(medianVal(tilePeaks), 34, 210) : 80;
+
+  const out = new ImageData(W, H), pixels = out.data;
   pixels.fill(255);
-  const paint = (i, contrast, span, color, ink = [24,26,30]) => {
-    const a = clamp((contrast / span - 0.16) / 0.64, 0, 1);
-    const k = i*4;
-    for (let ch = 0; ch < 3; ch++) pixels[k+ch] = color[ch]*(1-a) + ink[ch]*a;
-    ocr.data[k] = ocr.data[k+1] = ocr.data[k+2] = 255*(1-a);
+  const paint = (i, contrast, span, color, ink = [22, 24, 28], invertOcr = false) => {
+    const floor = Math.max(8, span * 0.14);
+    const a = clamp((contrast - floor) / Math.max(16, span * 0.72 - floor), 0, 1);
+    const k = i * 4;
+    for (let ch = 0; ch < 3; ch++) pixels[k + ch] = color[ch] * (1 - a) + ink[ch] * a;
+    pixels[k + 3] = 255;
+    const ov = invertOcr ? 255 * (1 - a) : 255 * (1 - a);
+    ocr.data[k] = ocr.data[k + 1] = ocr.data[k + 2] = ov;
+    ocr.data[k + 3] = 255;
   };
-  const white = [255,255,255];
+
+  const white = [255, 255, 255];
   const colors = [];
   const { comps } = labelComponents(regions, W, H);
   for (const c of comps) {
     const { x0, x1, y0, y1 } = c;
-    const w = x1-x0+1, h = y1-y0+1, density = c.n/(w*h);
+    const w = x1 - x0 + 1, h = y1 - y0 + 1, density = c.n / (w * h);
     // Ignore a small solid obstruction only if it meets both frame edges.
-    if ((x0 === 0 || x1 === W-1) && (y0 === 0 || y1 === H-1) &&
-        w < W*0.2 && h < H*0.12 && density > 0.72 && c.n > N*0.0003) {
-      for (const i of c.px) { mask[i] = dmap[i] = 0; delta[i] = 0; }
+    if ((x0 === 0 || x1 === W - 1) && (y0 === 0 || y1 === H - 1) &&
+        w < W * 0.2 && h < H * 0.12 && density > 0.72 && c.n > N * 0.0003) {
+      for (const i of c.px) { mask[i] = dmap[i] = 0; delta[i] = 0; chroma[i] = 0; }
       continue;
     }
-    if (w < W*0.075 || h < H*0.025 || density < 0.52 || c.n > N*0.22) continue;
-    // Verify all four corners before replacing a region with a rectangle.
-    const corners = [0,0,0,0];
+    if (w < W * 0.075 || h < H * 0.025 || density < 0.52 || c.n > N * 0.24) continue;
+    // Verify corners before replacing a region with a clean filled rectangle.
+    const corners = [0, 0, 0, 0];
     for (const i of c.px) {
-      const x = (i%W-x0)/w, y = (Math.floor(i/W)-y0)/h;
-      if ((x<0.12 || x>0.88) && (y<0.18 || y>0.82)) corners[+(x>0.5)+2*(y>0.5)]++;
+      const x = (i % W - x0) / w, y = (Math.floor(i / W) - y0) / h;
+      if ((x < 0.12 || x > 0.88) && (y < 0.18 || y > 0.82)) corners[+(x > 0.5) + 2 * (y > 0.5)]++;
     }
-    if (corners.filter(n => n >= w*h*0.003).length < 3) continue;
-    const samples = [[],[],[]], depths = [];
-    const intensity = i => lum(data[i*4],data[i*4+1],data[i*4+2]);
-    for (let y = y0+5; y <= y1-5; y+=2) for (let x = x0+5; x <= x1-5; x+=2) {
-      const i = y*W+x;
-      depths.push(intensity(i));
-      for (let ch=0; ch<3; ch++) samples[ch].push(prep.gbg[ch]-data[i*4+ch]);
+    const cornerCount = corners.filter(n => n >= w * h * 0.003).length;
+    if (cornerCount < 3) continue;
+
+    const samples = [[], [], []], depths = [];
+    const flatL = i => lum(flat[i * 4], flat[i * 4 + 1], flat[i * 4 + 2]);
+    const padX = Math.max(5, Math.min(12, Math.floor(w * 0.08)));
+    const padY = Math.max(5, Math.min(12, Math.floor(h * 0.14)));
+    for (let y = y0 + padY; y <= y1 - padY; y += 2) for (let x = x0 + padX; x <= x1 - padX; x += 2) {
+      const i = y * W + x;
+      depths.push(flatL(i));
+      for (let ch = 0; ch < 3; ch++) samples[ch].push(255 - flat[i * 4 + ch]);
     }
     if (!depths.length) continue;
-    const median = a => a.sort((a,b)=>a-b)[a.length>>1];
-    const depth = median(depths), tint = samples.map(median);
-    if (depth < lum(...prep.gbg) - range*0.8 || Math.max(...tint)-Math.min(...tint) < 9 ||
-        depths.filter(d => Math.abs(d-depth)<9).length < depths.length*0.55) continue;
-    const candidate = tint.map(d => clamp(255-d*1.65, 70, 255));
-    const fill = colors.find(c => cdist(c, candidate) < 20) || candidate;
+    const depth = medianVal(depths), tint = samples.map(medianVal);
+    const uniformFrac = depths.filter(d => Math.abs(d - depth) < 12).length / depths.length;
+    if (uniformFrac < 0.52) continue;
+
+    const tintSpread = Math.max(...tint) - Math.min(...tint);
+    const sortedD = depths.slice().sort((a, b) => a - b);
+    const p02 = sortedD[Math.floor(sortedD.length * 0.02)];
+    const p05 = sortedD[Math.floor(sortedD.length * 0.05)];
+    const p98 = sortedD[Math.floor(sortedD.length * 0.98)];
+    const lightText = depth < 200 && (p98 - depth) > Math.max(18, (depth - p02) * 1.35);
+    const darkBanner = (depth < 185 && density > 0.65 && cornerCount >= 4) || (lightText && density > 0.6);
+    if (!darkBanner && (depth < 255 - Math.max(range, 80) * 0.85 || tintSpread < 9)) continue;
+
+    const scaleTint = lightText ? 1.85 : darkBanner ? 1.2 : 1.55;
+    const candidate = tint.map(d => clamp(255 - d * scaleTint, lightText ? 42 : darkBanner ? 48 : 70, 255));
+    const fill = colors.find(col => cdist(col, candidate) < 20) || candidate;
     if (fill === candidate) colors.push(fill);
-    const span = Math.max(22, depth - depths[Math.floor(depths.length*0.055)]);
-    const inset = Math.min(12, Math.floor(h*0.16));
-    const border = fill.map(v => v*0.56);
-    for (let y=y0; y<=y1; y++) for (let x=x0; x<=x1; x++) {
-      const i = y*W+x, edge = Math.min(x-x0,x1-x,y-y0,y1-y);
-      paint(i, edge < inset ? 0 : depth-intensity(i), span, edge<2 ? border : fill);
+    const span = Math.max(20, lightText ? p98 - depth : depth - p05);
+    const inset = Math.min(10, Math.floor(h * 0.14));
+    const border = fill.map(v => v * 0.58);
+    const ink = lightText ? [248, 250, 252] : [22, 24, 28];
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const i = y * W + x, edge = Math.min(x - x0, x1 - x, y - y0, y1 - y);
+      const contrast = edge < inset ? 0 : (lightText ? flatL(i) - depth : depth - flatL(i));
+      paint(i, contrast, span, edge < 2 && !darkBanner ? border : fill, ink, lightText);
       delta[i] = NaN;
     }
   }
-  // Estimate stroke strength in overlapping neighbourhoods. Light falloff
-  // near the lower edge otherwise makes small print fade into the paper.
-  const size = 64, cols = Math.ceil(W/size), rows = Math.ceil(H/size);
-  const local = new Float32Array(cols*rows);
-  for (let by=0; by<rows; by++) for (let bx=0; bx<cols; bx++) {
-    levels.fill(0);
-    for (let y=Math.max(0,by*size-32); y<Math.min(H,by*size+96); y+=2)
-      for (let x=Math.max(0,bx*size-32); x<Math.min(W,bx*size+96); x+=2) {
-        const d = delta[y*W+x];
-        if (d>0) levels[Math.round(d)]++;
-      }
-    let peak = range, count = 0;
-    while (peak>range*0.62 && (count+=levels[peak])<40) peak--;
-    local[by*cols+bx] = peak;
+
+  // Smooth adaptive local stroke black-point across tiles
+  const local0 = new Float32Array(cols * rows);
+  for (let i = 0; i < cols * rows; i++) {
+    const p = rawPeak[i];
+    local0[i] = p >= 22 ? clamp(p, Math.max(28, range * 0.48), Math.min(230, range * 1.45)) : range;
   }
-  for (let i=0; i<N; i++) {
+  const local = new Float32Array(cols * rows);
+  for (let by = 0; by < rows; by++) for (let bx = 0; bx < cols; bx++) {
+    let s = 0, wsum = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = bx + dx, ny = by + dy;
+      if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+      const wgt = dx === 0 && dy === 0 ? 4 : 1;
+      s += local0[ny * cols + nx] * wgt; wsum += wgt;
+    }
+    local[by * cols + bx] = s / wsum;
+  }
+
+  for (let i = 0; i < N; i++) {
     if (Number.isNaN(delta[i])) continue;
-    const k = i*4, j = i*3;
-    // Retain coloured strokes when the original ink is distinctly chromatic.
-    const spread = Math.max(data[k],data[k+1],data[k+2])-Math.min(data[k],data[k+1],data[k+2]);
-    if (spread > 45 && dmap[i] > 28 && delta[i] < dmap[i]*0.75) {
-      const ink = white.map((v,ch) => clamp(v-(bg[j+ch]-data[k+ch])*255/range,0,255));
-      paint(i, dmap[i], range, white, ink);
+    const k = i * 4;
+    const fx = Math.max(0, (i % W) / size - 0.5), fy = Math.max(0, Math.floor(i / W) / size - 0.5);
+    const x = Math.min(cols - 1, Math.floor(fx)), y = Math.min(rows - 1, Math.floor(fy));
+    const tx = clamp(fx - x, 0, 1), ty = clamp(fy - y, 0, 1);
+    const x1 = Math.min(cols - 1, x + 1), y1 = Math.min(rows - 1, y + 1);
+    const row0 = local[y * cols + x] * (1 - tx) + local[y * cols + x1] * tx;
+    const row1 = local[y1 * cols + x] * (1 - tx) + local[y1 * cols + x1] * tx;
+    const strength = row0 * (1 - ty) + row1 * ty;
+
+    const d = delta[i], ch = chroma[i];
+    if (ch > 18 && ch > d * 0.30) {
+      const eff = Math.max(d, ch * 0.85);
+      const gain = 230 / Math.max(36, strength);
+      const ink = [
+        clamp(255 - (255 - flat[k]) * gain, 0, 255),
+        clamp(255 - (255 - flat[k + 1]) * gain, 0, 255),
+        clamp(255 - (255 - flat[k + 2]) * gain, 0, 255),
+      ];
+      paint(i, eff, strength, white, ink);
     } else {
-      const fx = Math.max(0,(i%W)/size-0.5), fy = Math.max(0,Math.floor(i/W)/size-0.5);
-      const x = Math.floor(fx), y = Math.floor(fy);
-      const row = r => local[r*cols+x]*(1-fx+x)+local[r*cols+Math.min(cols-1,x+1)]*(fx-x);
-      const strength = row(y)*(1-fy+y)+row(Math.min(rows-1,y+1))*(fy-y);
-      paint(i, delta[i], strength, white);
+      paint(i, d, strength, white);
     }
   }
   return out;

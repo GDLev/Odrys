@@ -104,8 +104,8 @@ function Start() {
           </div>
         </div>
       </div>
-      <input type="file" id="fileInput" accept="image/*" hidden />
-      <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden />
+      <input type="file" id="fileInput" accept="image/*,.heic,.heif" hidden />
+      <input type="file" id="cameraInput" accept="image/*,.heic,.heif" capture="environment" hidden />
     </section>
   );
 }
